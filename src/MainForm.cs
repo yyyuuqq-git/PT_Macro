@@ -19,6 +19,8 @@ public sealed class MainForm : Form
     private bool _isRunning;
     private bool _isTestingOcr;
     private bool _suppressListCheckEvent;
+    private volatile bool _pauseHoldKey;
+    private volatile bool _isSynthesizingSkillKey;
     private IntPtr _ownHandle;
     private long _lastHotkeyActionTick;
 
@@ -47,7 +49,17 @@ public sealed class MainForm : Form
     private NumericUpDown _numClickHoldMs = null!;
     private Label _lblNextRightClick = null!;
 
-    // Section 3: Image Capture & OCR Pickup
+    // Section 3: Periodic Buff Skill & Main Attack Key Restore
+    private CheckBox _chkEnableAutoBuff = null!;
+    private ComboBox _cmbMainAttackKey = null!;
+    private NumericUpDown _numBuffCastDelaySec = null!;
+    private CheckBox _chkCastBuffsOnStart = null!;
+    private Label _lblBuffStatus = null!;
+    private readonly CheckBox[] _chkBuffSlots = new CheckBox[4];
+    private readonly ComboBox[] _cmbBuffKeys = new ComboBox[4];
+    private readonly NumericUpDown[] _numBuffIntervals = new NumericUpDown[4];
+
+    // Section 4: Image Capture & OCR Pickup + Return to Origin
     private CheckBox _chkEnableOcr = null!;
     private ComboBox _cmbStrategy = null!;
     private NumericUpDown _numThreshold = null!;
@@ -63,7 +75,13 @@ public sealed class MainForm : Form
     private ComboBox _cmbGoldClickTarget = null!;
     private NumericUpDown _numOcrIntervalMs = null!;
     private NumericUpDown _numLeftCooldownMs = null!;
+    private CheckBox _chkPreClickVerify = null!;
     private CheckBox _chkReturnCursor = null!;
+
+    private CheckBox _chkReturnToOrigin = null!;
+    private NumericUpDown _numReturnMinDistPx = null!;
+    private NumericUpDown _numReturnRatioPct = null!;
+    private NumericUpDown _numReturnExtraWaitSec = null!;
 
     private TextBox _txtKeywords = null!;
     private CheckBox _chkAllowPartial = null!;
@@ -90,9 +108,15 @@ public sealed class MainForm : Form
         "F1", "F2", "F3", "F4", "F5", "F6"
     };
 
+    private static readonly string[] SupportedSkillKeys =
+    {
+        "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
+        "D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9", "D0"
+    };
+
     private static readonly string[] SupportedFunctionHotkeys =
     {
-        "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12", "End", "Pause", "Insert", "Home"
+        "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12", "End", "Home", "Insert", "Pause", "PageUp", "PageDown"
     };
 
     public MainForm()
@@ -139,7 +163,7 @@ public sealed class MainForm : Form
         int initW = Math.Clamp(900, Math.Min(640, maxLogicalW), maxLogicalW);
         int initH = Math.Clamp(780, Math.Min(520, maxLogicalH), maxLogicalH);
 
-        Text = "PT 자동 플레이 매크로 (모든 PC·해상도 800x600~4K 자동 호환 · 겹침 투시 습득)";
+        Text = "PT 자동 플레이 매크로 (호버 후 좌클릭 직전 2차 재검증 · 모든 PC·해상도 자동 호환)";
         Font = new Font("맑은 고딕", 9.0f, FontStyle.Regular);
         Size = new Size(initW, initH);
         MinimumSize = new Size(Math.Min(660, maxLogicalW), Math.Min(520, maxLogicalH));
@@ -151,31 +175,33 @@ public sealed class MainForm : Form
         {
             Dock = DockStyle.Fill,
             ColumnCount = 1,
-            RowCount = 6,
-            Padding = new Padding(10)
+            RowCount = 7,
+            Padding = new Padding(10, 8, 10, 8)
         };
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // Row 0: Top Banner
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // Row 1: Key Hold
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // Row 2: Right Click
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // Row 3: Image & OCR
-        root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // Row 4: Hotkeys
-        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100f)); // Row 5: Log Box
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // Row 3: Periodic Buff Skills
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // Row 4: Image & OCR + Return to Origin
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // Row 5: Hotkeys
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100f)); // Row 6: Log Box
 
-        // --- Row 0: Responsive Top Control Banner ---
+        // --- Row 0: Compact Responsive Top Control Banner ---
         var topCard = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill,
+            Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             ColumnCount = 2,
             RowCount = 1,
             BackColor = Color.White,
-            Padding = new Padding(12, 8, 12, 8),
-            Margin = new Padding(0, 0, 0, 6)
+            Padding = new Padding(12, 6, 12, 6),
+            Margin = new Padding(0, 0, 0, 4)
         };
         topCard.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         topCard.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        topCard.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         var statusStack = new FlowLayoutPanel
         {
@@ -183,16 +209,17 @@ public sealed class MainForm : Form
             WrapContents = false,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            Margin = new Padding(0, 0, 16, 0)
+            Anchor = AnchorStyles.Left,
+            Margin = new Padding(0, 0, 12, 0)
         };
 
         _lblStatus = new Label
         {
             Text = "⏹ 대기 중",
-            Font = new Font("맑은 고딕", 12.5f, FontStyle.Bold),
+            Font = new Font("맑은 고딕", 12.0f, FontStyle.Bold),
             ForeColor = Color.FromArgb(90, 98, 110),
             AutoSize = true,
-            Margin = new Padding(0, 0, 0, 4)
+            Margin = new Padding(0, 0, 0, 2)
         };
 
         _chkTopMost = new CheckBox
@@ -206,12 +233,12 @@ public sealed class MainForm : Form
 
         var topButtonsFlow = new FlowLayoutPanel
         {
-            Dock = DockStyle.Fill,
-            FlowDirection = FlowDirection.RightToLeft,
-            WrapContents = true,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            Margin = new Padding(0, 4, 0, 0)
+            Anchor = AnchorStyles.Right,
+            Margin = new Padding(0)
         };
 
         _btnStart = MakeButton("▶ 매크로 시작 (F8)", Color.FromArgb(22, 163, 74), Color.White, bold: true);
@@ -225,10 +252,10 @@ public sealed class MainForm : Form
         _btnTestOcr.Click += async (_, _) => await RunOcrDiagnosticTestAsync();
 
         _btnAdmin = MakeButton("🛡️ 관리자 권한 재실행", Color.FromArgb(245, 158, 11), Color.White, bold: true);
+        _btnAdmin.Margin = new Padding(0, 2, 0, 2);
         _btnAdmin.Click += (_, _) => RestartAsAdministrator();
 
-        // RightToLeft flow order: add rightmost first so Left-to-Right visual order is Start -> Stop -> Test -> Admin
-        topButtonsFlow.Controls.AddRange(new Control[] { _btnAdmin, _btnTestOcr, _btnStop, _btnStart });
+        topButtonsFlow.Controls.AddRange(new Control[] { _btnStart, _btnStop, _btnTestOcr, _btnAdmin });
 
         topCard.Controls.Add(statusStack, 0, 0);
         topCard.Controls.Add(topButtonsFlow, 1, 0);
@@ -312,18 +339,118 @@ public sealed class MainForm : Form
         grpRight.Controls.Add(rightFlow);
         root.Controls.Add(grpRight, 0, 2);
 
-        // --- Row 3: Section 3 (Image Capture & OCR Pickup) ---
-        var grpOcr = MakeResponsiveGroup("3. 지정 이미지 포착 자동 좌클릭 습득 (모든 PC 화면 배율 100%~200% 자동 호환)");
+        // --- Row 3: Section 3 (Periodic Buff Skill Cast & Main Attack Key Restore) ---
+        var grpBuff = MakeResponsiveGroup("3. 주기적 버프 스킬 사용 후 원래 공격 단축키 복귀 설정 (버프키 → 우클릭 시전 → 공격키 복귀)");
+        var buffLayout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 1,
+            RowCount = 2
+        };
+        buffLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        buffLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        buffLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+        var buffHeaderFlow = MakeWrapRow();
+        _chkEnableAutoBuff = new CheckBox
+        {
+            Text = "활성화",
+            AutoSize = true,
+            Checked = false,
+            Font = new Font("맑은 고딕", 9.0f, FontStyle.Bold),
+            Anchor = AnchorStyles.Left,
+            Margin = new Padding(0, 4, 14, 4)
+        };
+        _cmbMainAttackKey = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 76 };
+        _cmbMainAttackKey.Items.AddRange(SupportedSkillKeys);
+
+        _numBuffCastDelaySec = new NumericUpDown
+        {
+            Minimum = 0.3M, Maximum = 10.0M, DecimalPlaces = 1, Increment = 0.1M, Value = 1.3M, Width = 64
+        };
+
+        _chkCastBuffsOnStart = new CheckBox
+        {
+            Text = "시작 시 즉시 버프 시전",
+            AutoSize = true,
+            Checked = true,
+            Anchor = AnchorStyles.Left,
+            Margin = new Padding(2, 4, 12, 4)
+        };
+
+        _lblBuffStatus = new Label
+        {
+            Text = "다음 버프: 대기 중",
+            AutoSize = true,
+            ForeColor = Color.FromArgb(124, 58, 237),
+            Anchor = AnchorStyles.Left,
+            Margin = new Padding(4, 6, 4, 4)
+        };
+
+        buffHeaderFlow.Controls.Add(_chkEnableAutoBuff);
+        buffHeaderFlow.Controls.Add(MakeField("원래 공격 단축키:", _cmbMainAttackKey));
+        buffHeaderFlow.Controls.Add(MakeField("시전 모션 대기(초):", _numBuffCastDelaySec));
+        buffHeaderFlow.Controls.Add(_chkCastBuffsOnStart);
+        buffHeaderFlow.Controls.Add(_lblBuffStatus);
+        buffLayout.Controls.Add(buffHeaderFlow, 0, 0);
+
+        var buffSlotsFlow = MakeWrapRow();
+        string[] defaultSlotKeys = { "F2", "F3", "F4", "F5" };
+        decimal[] defaultSlotSecs = { 180M, 180M, 300M, 300M };
+        for (int i = 0; i < 4; i++)
+        {
+            var slotPanel = new FlowLayoutPanel
+            {
+                FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = false,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = Color.FromArgb(248, 250, 252),
+                Padding = new Padding(4, 2, 6, 2),
+                Margin = new Padding(0, 2, 10, 2)
+            };
+
+            _chkBuffSlots[i] = new CheckBox
+            {
+                Text = $"버프{i + 1}:",
+                AutoSize = true,
+                Checked = i == 0,
+                Anchor = AnchorStyles.Left,
+                Margin = new Padding(0, 2, 2, 2)
+            };
+
+            _cmbBuffKeys[i] = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 64, Anchor = AnchorStyles.Left };
+            _cmbBuffKeys[i].Items.AddRange(SupportedSkillKeys);
+            SelectComboItem(_cmbBuffKeys[i], defaultSlotKeys[i], defaultSlotKeys[i]);
+
+            _numBuffIntervals[i] = new NumericUpDown
+            {
+                Minimum = 5M, Maximum = 3600M, DecimalPlaces = 0, Increment = 10M, Value = defaultSlotSecs[i], Width = 62,
+                Anchor = AnchorStyles.Left, Margin = new Padding(4, 0, 2, 0)
+            };
+
+            var lblSec = new Label { Text = "초", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 2, 0, 2) };
+            slotPanel.Controls.AddRange(new Control[] { _chkBuffSlots[i], _cmbBuffKeys[i], _numBuffIntervals[i], lblSec });
+            buffSlotsFlow.Controls.Add(slotPanel);
+        }
+        buffLayout.Controls.Add(buffSlotsFlow, 0, 1);
+        grpBuff.Controls.Add(buffLayout);
+        root.Controls.Add(grpBuff, 0, 3);
+
+        // --- Row 4: Section 4 (Image Capture & OCR Pickup + Return to Origin) ---
+        var grpOcr = MakeResponsiveGroup("4. 지정 이미지 포착 자동 좌클릭 습득 및 원위치 복귀 (모든 PC·해상도 자동 호환)");
         var ocrLayout = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             ColumnCount = 1,
-            RowCount = 5
+            RowCount = 6
         };
         ocrLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-        for (int r = 0; r < 5; r++)
+        for (int r = 0; r < 6; r++)
             ocrLayout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         // 3-A: Strategy & Threshold Row
@@ -509,25 +636,67 @@ public sealed class MainForm : Form
         {
             Minimum = 50, Maximum = 5000, Increment = 20, Value = 180, Width = 72
         };
-        _cmbGoldClickTarget = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 225 };
+        _cmbGoldClickTarget = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 210 };
         _cmbGoldClickTarget.Items.AddRange(new object[]
         {
             "[XX원] 이름표 박스 클릭 (권장)",
             "노란 동전 아이콘 직접 클릭"
         });
+        _chkPreClickVerify = new CheckBox
+        {
+            Text = "클릭 전 호버 재검증(권장)",
+            AutoSize = true,
+            Checked = true,
+            Font = new Font("맑은 고딕", 8.8f, FontStyle.Bold),
+            ForeColor = Color.FromArgb(30, 64, 175),
+            Anchor = AnchorStyles.Left,
+            Margin = new Padding(4, 4, 8, 4)
+        };
         _chkReturnCursor = new CheckBox
         {
             Text = "클릭 후 커서 원위치",
             AutoSize = true,
             Anchor = AnchorStyles.Left,
-            Margin = new Padding(4, 4, 8, 4)
+            Margin = new Padding(2, 4, 8, 4)
         };
 
         timingFlow.Controls.Add(MakeField("스캔 주기(ms):", _numOcrIntervalMs));
         timingFlow.Controls.Add(MakeField("클릭 쿨타임(ms):", _numLeftCooldownMs));
         timingFlow.Controls.Add(MakeField("골드 클릭:", _cmbGoldClickTarget));
+        timingFlow.Controls.Add(_chkPreClickVerify);
         timingFlow.Controls.Add(_chkReturnCursor);
         ocrLayout.Controls.Add(timingFlow, 0, 2);
+
+        // 4-D: Return to Original Position After Moving for Item Pickup Row
+        var returnFlow = MakeWrapRow();
+        _chkReturnToOrigin = new CheckBox
+        {
+            Text = "이동 습득 시 원래 위치로 복귀",
+            AutoSize = true,
+            Checked = true,
+            Font = new Font("맑은 고딕", 8.8f, FontStyle.Bold),
+            ForeColor = Color.FromArgb(180, 83, 9),
+            Anchor = AnchorStyles.Left,
+            Margin = new Padding(0, 4, 12, 4)
+        };
+        _numReturnMinDistPx = new NumericUpDown
+        {
+            Minimum = 25, Maximum = 400, Increment = 5, Value = 75, Width = 64
+        };
+        _numReturnRatioPct = new NumericUpDown
+        {
+            Minimum = 40, Maximum = 150, Increment = 5, Value = 100, Width = 64
+        };
+        _numReturnExtraWaitSec = new NumericUpDown
+        {
+            Minimum = 0.1M, Maximum = 3.0M, DecimalPlaces = 1, Increment = 0.1M, Value = 0.3M, Width = 60
+        };
+
+        returnFlow.Controls.Add(_chkReturnToOrigin);
+        returnFlow.Controls.Add(MakeField("이동 판정 거리(px):", _numReturnMinDistPx));
+        returnFlow.Controls.Add(MakeField("복귀 거리 비율(%):", _numReturnRatioPct));
+        returnFlow.Controls.Add(MakeField("줍기 대기 보정(초):", _numReturnExtraWaitSec));
+        ocrLayout.Controls.Add(returnFlow, 0, 3);
 
         // 3-D: Region Buttons & Optional OCR Keywords Row
         var regionFlow = MakeWrapRow();
@@ -576,9 +745,9 @@ public sealed class MainForm : Form
         regionFlow.Controls.Add(_btnResetFullScreen);
         regionFlow.Controls.Add(MakeField("추가 OCR글자:", _txtKeywords));
         regionFlow.Controls.Add(_chkAllowPartial);
-        ocrLayout.Controls.Add(regionFlow, 0, 3);
+        ocrLayout.Controls.Add(regionFlow, 0, 4);
 
-        // 3-E: Region Status Label
+        // 4-F: Region Status Label
         _lblRegionInfo = new Label
         {
             Text = "현재 캡처 범위: 전체 화면",
@@ -586,13 +755,13 @@ public sealed class MainForm : Form
             ForeColor = Color.FromArgb(22, 101, 52),
             Margin = new Padding(2, 4, 2, 2)
         };
-        ocrLayout.Controls.Add(_lblRegionInfo, 0, 4);
+        ocrLayout.Controls.Add(_lblRegionInfo, 0, 5);
 
         grpOcr.Controls.Add(ocrLayout);
-        root.Controls.Add(grpOcr, 0, 3);
+        root.Controls.Add(grpOcr, 0, 4);
 
-        // --- Row 4: Section 4 (Hotkeys & Save) ---
-        var grpHotkeys = MakeResponsiveGroup("4. 전역 단축키 및 설정 관리 (게임 화면 안에서도 작동)");
+        // --- Row 5: Section 5 (Hotkeys & Save) ---
+        var grpHotkeys = MakeResponsiveGroup("5. 전역 단축키 및 설정 관리 (인게임 스킬키 F1~F8과 겹치지 않는 키 권장)");
         var hkFlow = MakeWrapRow();
 
         _cmbToggleHotkey = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 84 };
@@ -636,9 +805,9 @@ public sealed class MainForm : Form
         hkFlow.Controls.Add(_btnSaveSettings);
         hkFlow.Controls.Add(_btnClearLog);
         grpHotkeys.Controls.Add(hkFlow);
-        root.Controls.Add(grpHotkeys, 0, 4);
+        root.Controls.Add(grpHotkeys, 0, 5);
 
-        // --- Row 5: Real-time Log Box ---
+        // --- Row 6: Real-time Log Box ---
         var grpLog = new GroupBox
         {
             Text = "실시간 동작 및 이미지 포착 습득 로그",
@@ -659,7 +828,7 @@ public sealed class MainForm : Form
         };
 
         grpLog.Controls.Add(_txtLog);
-        root.Controls.Add(grpLog, 0, 5);
+        root.Controls.Add(grpLog, 0, 6);
 
         Controls.Add(root);
     }
@@ -845,7 +1014,7 @@ public sealed class MainForm : Form
 
     protected override void WndProc(ref Message m)
     {
-        if (m.Msg == NativeInput.WM_HOTKEY)
+        if (m.Msg == NativeInput.WM_HOTKEY && !_isSynthesizingSkillKey)
         {
             int id = m.WParam.ToInt32();
             long now = Environment.TickCount64;
@@ -1153,6 +1322,19 @@ public sealed class MainForm : Form
         _numRightMaxSec.Value = (decimal)Math.Clamp(_settings.RightClickMaxSec, 0.5, 600.0);
         _numClickHoldMs.Value = Math.Clamp(_settings.MouseClickHoldMs, 15, 300);
 
+        _settings.EnsureDefaultTemplatesPopulated();
+        _chkEnableAutoBuff.Checked = _settings.EnableAutoBuff;
+        SelectComboItem(_cmbMainAttackKey, _settings.MainAttackKeyName, "F1");
+        _numBuffCastDelaySec.Value = (decimal)Math.Clamp(_settings.BuffCastDelaySec, 0.3, 10.0);
+        _chkCastBuffsOnStart.Checked = _settings.CastBuffsOnStart;
+        for (int i = 0; i < 4; i++)
+        {
+            BuffSkillSlot slot = _settings.BuffSlots[i];
+            _chkBuffSlots[i].Checked = slot.Enabled;
+            SelectComboItem(_cmbBuffKeys[i], slot.KeyName, $"F{i + 2}");
+            _numBuffIntervals[i].Value = (decimal)Math.Clamp(slot.IntervalSec, 5.0, 3600.0);
+        }
+
         _chkEnableOcr.Checked = _settings.EnableOcrLeftClick;
         _cmbStrategy.SelectedIndex = Math.Clamp(_settings.DetectionStrategy, 0, 2);
         _numThreshold.Value = Math.Clamp(_settings.ImageMatchThresholdPercent, 70, 99);
@@ -1161,7 +1343,13 @@ public sealed class MainForm : Form
 
         _numOcrIntervalMs.Value = Math.Clamp(_settings.OcrIntervalMs, 40, 5000);
         _numLeftCooldownMs.Value = Math.Clamp(_settings.LeftClickCooldownMs, 50, 5000);
+        _chkPreClickVerify.Checked = _settings.EnablePreClickVerification;
         _chkReturnCursor.Checked = _settings.ReturnCursorAfterClick;
+
+        _chkReturnToOrigin.Checked = _settings.EnableReturnToOrigin;
+        _numReturnMinDistPx.Value = Math.Clamp(_settings.ReturnMinMoveDistancePx, 25, 400);
+        _numReturnRatioPct.Value = Math.Clamp(_settings.ReturnDistanceRatioPercent, 40, 150);
+        _numReturnExtraWaitSec.Value = (decimal)Math.Clamp(_settings.ReturnExtraWaitSec, 0.1, 3.0);
 
         _txtKeywords.Text = _settings.TargetKeywords;
         _chkAllowPartial.Checked = _settings.AllowPartialMatch;
@@ -1197,13 +1385,31 @@ public sealed class MainForm : Form
         _settings.RightClickMaxSec = maxSec;
         _settings.MouseClickHoldMs = (int)_numClickHoldMs.Value;
 
+        _settings.EnsureDefaultTemplatesPopulated();
+        _settings.EnableAutoBuff = _chkEnableAutoBuff.Checked;
+        _settings.MainAttackKeyName = _cmbMainAttackKey.SelectedItem?.ToString() ?? "F1";
+        _settings.BuffCastDelaySec = (double)_numBuffCastDelaySec.Value;
+        _settings.CastBuffsOnStart = _chkCastBuffsOnStart.Checked;
+        for (int i = 0; i < 4; i++)
+        {
+            _settings.BuffSlots[i].Enabled = _chkBuffSlots[i].Checked;
+            _settings.BuffSlots[i].KeyName = _cmbBuffKeys[i].SelectedItem?.ToString() ?? $"F{i + 2}";
+            _settings.BuffSlots[i].IntervalSec = (double)_numBuffIntervals[i].Value;
+        }
+
         _settings.EnableOcrLeftClick = _chkEnableOcr.Checked;
         _settings.DetectionStrategy = Math.Max(0, _cmbStrategy.SelectedIndex);
         _settings.ImageMatchThresholdPercent = (int)_numThreshold.Value;
         _settings.GoldClickTargetMode = Math.Max(0, _cmbGoldClickTarget.SelectedIndex);
         _settings.OcrIntervalMs = (int)_numOcrIntervalMs.Value;
         _settings.LeftClickCooldownMs = (int)_numLeftCooldownMs.Value;
+        _settings.EnablePreClickVerification = _chkPreClickVerify.Checked;
         _settings.ReturnCursorAfterClick = _chkReturnCursor.Checked;
+
+        _settings.EnableReturnToOrigin = _chkReturnToOrigin.Checked;
+        _settings.ReturnMinMoveDistancePx = (int)_numReturnMinDistPx.Value;
+        _settings.ReturnDistanceRatioPercent = (int)_numReturnRatioPct.Value;
+        _settings.ReturnExtraWaitSec = (double)_numReturnExtraWaitSec.Value;
 
         _settings.TargetKeywords = _txtKeywords.Text.Trim();
         _settings.AllowPartialMatch = _chkAllowPartial.Checked;
@@ -1301,6 +1507,9 @@ public sealed class MainForm : Form
 
     private void OnHotkeyTimerTick(object? sender, EventArgs e)
     {
+        if (_isSynthesizingSkillKey)
+            return;
+
         Keys toggleKey = ParseKeyOrDefault(_cmbToggleHotkey.SelectedItem?.ToString() ?? "F8", Keys.F8);
         Keys stopKey = ParseKeyOrDefault(_cmbStopHotkey.SelectedItem?.ToString() ?? "F9", Keys.F9);
         Keys testKey = ParseKeyOrDefault(_cmbTestHotkey.SelectedItem?.ToString() ?? "F7", Keys.F7);
@@ -1345,12 +1554,34 @@ public sealed class MainForm : Form
         SyncControlsToSettings();
         _settings.Save();
 
-        if (!_settings.EnableKeyHold && !_settings.EnableRightClick && !_settings.EnableOcrLeftClick)
+        if (!_settings.EnableKeyHold && !_settings.EnableRightClick && !_settings.EnableAutoBuff && !_settings.EnableOcrLeftClick)
         {
             AppendLog("⚠️ 활성화된 기능이 없습니다. 최소 한 가지 기능을 체크해주세요.");
             return;
         }
 
+        if (_settings.EnableAutoBuff)
+        {
+            var macroHotkeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                _settings.ToggleHotkey,
+                _settings.EmergencyStopHotkey,
+                _settings.TestOcrHotkey
+            };
+            var usedSkillKeys = _settings.BuffSlots.Where(b => b.Enabled).Select(b => b.KeyName)
+                .Append(_settings.MainAttackKeyName)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Where(k => macroHotkeys.Contains(k))
+                .ToArray();
+
+            if (usedSkillKeys.Length > 0)
+            {
+                AppendLog($"⚠️ 참고: 버프/공격 단축키({string.Join(", ", usedSkillKeys)})가 매크로 제어 단축키와 겹칩니다. (자동 시전 중 오작동은 방지되나, 5번 항목에서 제어 단축키를 F9~F12/End 등으로 바꾸시면 더 편리합니다)");
+            }
+        }
+
+        _pauseHoldKey = false;
+        _isSynthesizingSkillKey = false;
         _isRunning = true;
         _macroCts = new CancellationTokenSource();
         CancellationToken ct = _macroCts.Token;
@@ -1366,16 +1597,22 @@ public sealed class MainForm : Form
             1 => $"이미지({activeImgCount}개)+OCR",
             _ => "OCR만"
         };
+        int activeBuffCount = _settings.EnableAutoBuff ? _settings.BuffSlots.Count(b => b.Enabled) : 0;
 
         AppendLog($"▶ 매크로 시작 | 키유지:{(_settings.EnableKeyHold ? _settings.HoldKeyName : "OFF")} | " +
                   $"우클릭:{(_settings.EnableRightClick ? $"{_settings.RightClickMinSec:F1}~{_settings.RightClickMaxSec:F1}초" : "OFF")} | " +
-                  $"습득모드:{(_settings.EnableOcrLeftClick ? modeText : "OFF")}");
+                  $"자동버프:{(activeBuffCount > 0 ? $"{activeBuffCount}개→{_settings.MainAttackKeyName}복귀" : "OFF")} | " +
+                  $"습득:{(_settings.EnableOcrLeftClick ? modeText : "OFF")}" +
+                  $"{(_settings.EnableOcrLeftClick && _settings.EnableReturnToOrigin ? "+원위치복귀" : "")}");
 
         if (_settings.EnableKeyHold)
             _ = RunKeyHoldLoopAsync(ct);
 
         if (_settings.EnableRightClick)
             _ = RunRandomRightClickLoopAsync(ct);
+
+        if (_settings.EnableAutoBuff && activeBuffCount > 0)
+            _ = RunPeriodicBuffLoopAsync(ct);
 
         if (_settings.EnableOcrLeftClick)
             _ = RunOcrLeftClickLoopAsync(ct);
@@ -1399,6 +1636,8 @@ public sealed class MainForm : Form
             _macroCts = null;
         }
 
+        _pauseHoldKey = false;
+        _isSynthesizingSkillKey = false;
         Keys holdKey = ParseKeyOrDefault(_settings.HoldKeyName, Keys.A);
         NativeInput.SendKeyUp(holdKey);
 
@@ -1406,6 +1645,7 @@ public sealed class MainForm : Form
         _lblStatus.Text = "⏹ 대기 중";
         _lblStatus.ForeColor = Color.FromArgb(90, 98, 110);
         _lblNextRightClick.Text = "다음 우클릭: 대기 중";
+        _lblBuffStatus.Text = "다음 버프: 대기 중";
 
         AppendLog($"⏹ 매크로 정지 ({reason}) - '{holdKey}' 키 누름 해제 완료");
     }
@@ -1430,6 +1670,17 @@ public sealed class MainForm : Form
         _numRightMaxSec.Enabled = !running;
         _numClickHoldMs.Enabled = !running;
 
+        _chkEnableAutoBuff.Enabled = !running;
+        _cmbMainAttackKey.Enabled = !running;
+        _numBuffCastDelaySec.Enabled = !running;
+        _chkCastBuffsOnStart.Enabled = !running;
+        for (int i = 0; i < 4; i++)
+        {
+            _chkBuffSlots[i].Enabled = !running;
+            _cmbBuffKeys[i].Enabled = !running;
+            _numBuffIntervals[i].Enabled = !running;
+        }
+
         _chkEnableOcr.Enabled = !running;
         _cmbStrategy.Enabled = !running;
         _numThreshold.Enabled = !running;
@@ -1441,7 +1692,13 @@ public sealed class MainForm : Form
         _cmbGoldClickTarget.Enabled = !running;
         _numOcrIntervalMs.Enabled = !running;
         _numLeftCooldownMs.Enabled = !running;
+        _chkPreClickVerify.Enabled = !running;
         _chkReturnCursor.Enabled = !running;
+
+        _chkReturnToOrigin.Enabled = !running;
+        _numReturnMinDistPx.Enabled = !running;
+        _numReturnRatioPct.Enabled = !running;
+        _numReturnExtraWaitSec.Enabled = !running;
 
         UpdateStrategyControlVisibility();
     }
@@ -1465,16 +1722,20 @@ public sealed class MainForm : Form
                 while (!ct.IsCancellationRequested)
                 {
                     await Task.Delay(refreshMs, ct);
-                    NativeInput.SendKeyDown(holdKey);
+                    if (!_pauseHoldKey)
+                        NativeInput.SendKeyDown(holdKey);
                 }
             }
             else
             {
                 while (!ct.IsCancellationRequested)
                 {
-                    NativeInput.SendKeyDown(holdKey);
-                    await Task.Delay(25, ct);
-                    NativeInput.SendKeyUp(holdKey);
+                    if (!_pauseHoldKey)
+                    {
+                        NativeInput.SendKeyDown(holdKey);
+                        await Task.Delay(25, ct);
+                        NativeInput.SendKeyUp(holdKey);
+                    }
                     await Task.Delay(refreshMs, ct);
                 }
             }
@@ -1532,25 +1793,182 @@ public sealed class MainForm : Form
         }
     }
 
+    private void UpdateBuffStatusLabel(string text)
+    {
+        if (IsDisposed) return;
+        if (InvokeRequired)
+        {
+            BeginInvoke(() => UpdateBuffStatusLabel(text));
+            return;
+        }
+        _lblBuffStatus.Text = text;
+    }
+
+    private async Task RunPeriodicBuffLoopAsync(CancellationToken ct)
+    {
+        var activeSlots = _settings.BuffSlots
+            .Select((slot, idx) => (Index: idx, Slot: slot))
+            .Where(x => x.Slot.Enabled)
+            .ToArray();
+
+        if (activeSlots.Length == 0)
+            return;
+
+        Keys mainAttackKey = ParseKeyOrDefault(_settings.MainAttackKeyName, Keys.F1);
+        Keys holdKey = ParseKeyOrDefault(_settings.HoldKeyName, Keys.A);
+        int castWaitMs = Math.Clamp((int)Math.Round(_settings.BuffCastDelaySec * 1000.0), 300, 10000);
+        int clickHoldMs = Math.Max(65, _settings.MouseClickHoldMs);
+        bool returnCursor = _settings.ReturnCursorAfterClick;
+
+        var nextCastUtc = new Dictionary<int, DateTime>();
+        DateTime startBase = DateTime.UtcNow;
+        foreach (var (idx, slot) in activeSlots)
+        {
+            nextCastUtc[idx] = _settings.CastBuffsOnStart
+                ? startBase.AddMilliseconds(350)
+                : startBase.AddSeconds(Math.Max(5.0, slot.IntervalSec));
+        }
+
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                DateTime now = DateTime.UtcNow;
+                var dueList = activeSlots
+                    .Where(x => now >= nextCastUtc[x.Index])
+                    .ToArray();
+
+                if (dueList.Length == 0)
+                {
+                    var soonest = activeSlots
+                        .Select(x => (x.Slot.KeyName, RemainSec: Math.Max(0.0, (nextCastUtc[x.Index] - now).TotalSeconds)))
+                        .OrderBy(x => x.RemainSec)
+                        .First();
+
+                    UpdateBuffStatusLabel($"다음 버프: {soonest.KeyName} ({soonest.RemainSec:F0}초 후)");
+                    await Task.Delay(150, ct);
+                    continue;
+                }
+
+                await _mouseLock.WaitAsync(ct);
+                try
+                {
+                    _pauseHoldKey = true;
+                    _isSynthesizingSkillKey = true;
+                    if (_settings.EnableKeyHold)
+                        NativeInput.SendKeyUp(holdKey);
+
+                    await Task.Delay(45, ct);
+
+                    Point prevCursor = NativeInput.GetCurrentCursorPosition();
+                    Rectangle capRect = OcrScanner.ResolveCaptureBounds(_settings, _ownHandle, out _, out _);
+                    Point safeCastPt = OriginReturnTracker.GetSafeBuffCastScreenPoint(capRect);
+
+                    foreach (var (idx, slot) in dueList)
+                    {
+                        if (ct.IsCancellationRequested)
+                            break;
+
+                        Keys buffKey = ParseKeyOrDefault(slot.KeyName, Keys.F2);
+                        UpdateBuffStatusLabel($"버프 시전 중: [{slot.KeyName}]...");
+
+                        // 1) Select buff skill key (twice 55ms apart for 100% DirectInput frame reliability)
+                        await NativeInput.TapKeyAsync(buffKey, 50, ct);
+                        await Task.Delay(55, ct);
+                        await NativeInput.TapKeyAsync(buffKey, 45, ct);
+                        await Task.Delay(85, ct);
+
+                        // 2) Right-click on safe playfield center above character to cast the buff
+                        await NativeInput.MoveAndRightClickAtAsync(safeCastPt.X, safeCastPt.Y, clickHoldMs, ct);
+
+                        // 3) Schedule next cycle from cast moment and wait for buff cast animation
+                        nextCastUtc[idx] = DateTime.UtcNow.AddSeconds(Math.Max(5.0, slot.IntervalSec));
+                        AppendLog($"✨ [버프{idx + 1} 시전] '{slot.KeyName}' 선택 → 우클릭 버프 발동 (다음 주기: {slot.IntervalSec:F0}초 후)");
+
+                        await Task.Delay(castWaitMs, ct);
+                    }
+
+                    // 4) Restore original main attack skill key (double-tap to guarantee recovery after cast motion)
+                    if (!ct.IsCancellationRequested)
+                    {
+                        await NativeInput.TapKeyAsync(mainAttackKey, 50, ct);
+                        await Task.Delay(65, ct);
+                        await NativeInput.TapKeyAsync(mainAttackKey, 45, ct);
+                        await Task.Delay(45, ct);
+
+                        if (returnCursor)
+                            NativeInput.MoveMouseTo(prevCursor.X, prevCursor.Y);
+
+                        AppendLog($"⚔️ [공격키 복귀] 원래 공격 단축키 '{_settings.MainAttackKeyName}' 복귀 완료");
+                    }
+                }
+                finally
+                {
+                    _isSynthesizingSkillKey = false;
+                    _pauseHoldKey = false;
+                    if (_settings.EnableKeyHold && !ct.IsCancellationRequested)
+                        NativeInput.SendKeyDown(holdKey);
+
+                    _mouseLock.Release();
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private static Point ComputeHoverTargetPoint(OcrMatchResult m, MacroSettings settings)
+    {
+        if (m.ScreenBox.Width > 0 &&
+            m.ScreenBox.Height >= 14 &&
+            !m.PassName.Contains("겹침") &&
+            !(m.IsGold && settings.GoldClickTargetMode == 1))
+        {
+            // Park cursor tip near the lower interior of the nameplate box so Priston Tale highlights the box
+            // while the DirectX triangular cursor hangs below the text strokes (0% text occlusion during 2nd check!)
+            int hoverY = Math.Min(m.ScreenBox.Bottom - 3, m.ScreenCenter.Y + Math.Max(3, m.ScreenBox.Height / 5));
+            return new Point(m.ScreenCenter.X, hoverY);
+        }
+
+        return m.ScreenCenter;
+    }
+
     private async Task RunOcrLeftClickLoopAsync(CancellationToken ct)
     {
         int intervalMs = Math.Clamp(_settings.OcrIntervalMs, 40, 5000);
         int cooldownMs = Math.Clamp(_settings.LeftClickCooldownMs, 50, 5000);
         int holdMs = _settings.MouseClickHoldMs;
         bool returnCursor = _settings.ReturnCursorAfterClick;
+        bool preClickVerify = _settings.EnablePreClickVerification;
+        Keys holdKey = ParseKeyOrDefault(_settings.HoldKeyName, Keys.A);
+
+        var rejectedCooldownSpots = new List<(Point Spot, long ExpireTick)>();
+        double accumMovedX = 0;
+        double accumMovedY = 0;
+        int chainedMovePickups = 0;
+        Rectangle lastCaptureBounds = Rectangle.Empty;
 
         try
         {
             while (!ct.IsCancellationRequested)
             {
                 IntPtr ownHwnd = _ownHandle;
+                long nowTick = Environment.TickCount64;
+                rejectedCooldownSpots.RemoveAll(x => x.ExpireTick <= nowTick);
+                Point[]? activeSkips = rejectedCooldownSpots.Count > 0
+                    ? rejectedCooldownSpots.Select(x => x.Spot).ToArray()
+                    : null;
 
                 OcrScanReport report = await Task.Run(
-                    () => _ocrScanner.ScanScreenAsync(_settings, ownHwnd, collectAllItems: false),
+                    () => _ocrScanner.ScanScreenAsync(_settings, ownHwnd, collectAllItems: false, buildDiagnosticSnapshot: false, temporarilyExcludedSpots: activeSkips),
                     ct);
 
                 if (ct.IsCancellationRequested)
                     break;
+
+                if (report.CaptureBounds.Width > 0)
+                    lastCaptureBounds = report.CaptureBounds;
 
                 if (report.ErrorMessage != null)
                 {
@@ -1559,29 +1977,144 @@ public sealed class MainForm : Form
                     continue;
                 }
 
+                // If character previously walked away from hunting spot to loot item(s),
+                // return to original spot when no more nearby items remain (or after 3 chained pickups)!
+                if (chainedMovePickups > 0 && _settings.EnableReturnToOrigin)
+                {
+                    bool shouldReturnNow = report.Match == null || chainedMovePickups >= 3;
+                    if (!shouldReturnNow && report.Match != null && lastCaptureBounds.Width > 0)
+                    {
+                        var (_, _, nextDist, nextScale) = OriginReturnTracker.ComputeItemGroundVector(
+                            lastCaptureBounds,
+                            report.Match.ScreenCenter,
+                            report.Match.IsGold && _settings.GoldClickTargetMode == 1);
+                        if (nextDist > 210.0 * nextScale)
+                            shouldReturnNow = true;
+                    }
+
+                    if (shouldReturnNow && lastCaptureBounds.Width > 0)
+                    {
+                        await ExecuteReturnToOriginAsync(lastCaptureBounds, accumMovedX, accumMovedY, holdMs, returnCursor, holdKey, ct);
+                        accumMovedX = 0;
+                        accumMovedY = 0;
+                        chainedMovePickups = 0;
+
+                        if (report.Match == null)
+                        {
+                            await Task.Delay(intervalMs, ct);
+                            continue;
+                        }
+                        // Re-scan fresh coordinates from the restored origin spot!
+                        continue;
+                    }
+                }
+
                 if (report.Match != null)
                 {
                     OcrMatchResult m = report.Match;
+                    Point hoverPt = ComputeHoverTargetPoint(m, _settings);
+                    bool isDirectCoin = m.IsGold && _settings.GoldClickTargetMode == 1 && !m.PassName.Contains("겹침");
+                    var (itemDx, itemDy, itemDistPx, resScale) = OriginReturnTracker.ComputeItemGroundVector(
+                        report.CaptureBounds,
+                        hoverPt,
+                        isDirectCoin);
+
+                    bool trackMoveForReturn = _settings.EnableReturnToOrigin &&
+                                              (itemDistPx > _settings.ReturnMinMoveDistancePx * resScale || chainedMovePickups > 0);
+
+                    bool clicked = false;
+                    PreClickVerifyReport? verifyReport = null;
+                    double stepMovedX = 0, stepMovedY = 0;
+                    bool didCharacterMove = false;
+
                     await _mouseLock.WaitAsync(ct);
                     try
                     {
-                        await NativeInput.MoveAndLeftClickAsync(
-                            m.ScreenCenter.X,
-                            m.ScreenCenter.Y,
-                            holdMs,
-                            returnCursor,
-                            ct);
+                        Point prevPos = NativeInput.GetCurrentCursorPosition();
+
+                        if (!preClickVerify)
+                        {
+                            OriginReturnTracker.PlayfieldTerrainThumb? preThumb = trackMoveForReturn
+                                ? OriginReturnTracker.CaptureScreenTerrainThumb(report.CaptureBounds)
+                                : null;
+
+                            await NativeInput.MoveAndLeftClickAsync(hoverPt.X, hoverPt.Y, holdMs, returnCursor, ct);
+                            clicked = true;
+
+                            if (trackMoveForReturn)
+                            {
+                                (stepMovedX, stepMovedY, didCharacterMove) = await MeasureWalkToLootDisplacementAsync(
+                                    report.CaptureBounds, preThumb, itemDx, itemDy, itemDistPx, resScale, ct);
+                            }
+                        }
+                        else
+                        {
+                            // Two-Stage Verified Pickup:
+                            // 1) Move mouse onto candidate item & wait 80ms for Priston Tale hover highlight
+                            // 2) Re-capture & re-check match rate + hovered box BEFORE pressing Left-Click!
+                            await NativeInput.HoverMouseAtAsync(hoverPt.X, hoverPt.Y, ct);
+
+                            verifyReport = await Task.Run(
+                                () => _ocrScanner.VerifyHoveredTargetBeforeClickAsync(_settings, hoverPt, m, ownHwnd),
+                                ct);
+
+                            if (verifyReport.IsVerified && !ct.IsCancellationRequested)
+                            {
+                                OriginReturnTracker.PlayfieldTerrainThumb? preThumb = trackMoveForReturn
+                                    ? OriginReturnTracker.CaptureScreenTerrainThumb(report.CaptureBounds)
+                                    : null;
+
+                                await NativeInput.LeftClickAtCurrentCursorAsync(holdMs, returnCursor, prevPos, ct);
+                                clicked = true;
+
+                                if (trackMoveForReturn)
+                                {
+                                    (stepMovedX, stepMovedY, didCharacterMove) = await MeasureWalkToLootDisplacementAsync(
+                                        report.CaptureBounds, preThumb, itemDx, itemDy, itemDistPx, resScale, ct);
+                                }
+                            }
+                            else if (returnCursor && !ct.IsCancellationRequested)
+                            {
+                                NativeInput.MoveMouseTo(prevPos.X, prevPos.Y);
+                            }
+                        }
                     }
                     finally
                     {
                         _mouseLock.Release();
                     }
 
-                    string icon = m.IsGold ? "🪙" : "🖼️";
-                    AppendLog($"{icon} [{m.Keyword}] 포착 좌클릭! ({m.MatchedRawText}, {m.PassName}, {report.ElapsedMs}ms) " +
-                              $"-> ({m.ScreenCenter.X}, {m.ScreenCenter.Y})");
+                    if (clicked)
+                    {
+                        if (didCharacterMove)
+                        {
+                            accumMovedX += stepMovedX;
+                            accumMovedY += stepMovedY;
+                            chainedMovePickups++;
+                        }
 
-                    await Task.Delay(cooldownMs, ct);
+                        if (!preClickVerify)
+                        {
+                            string icon = m.IsGold ? "🪙" : "🖼️";
+                            AppendLog($"{icon} [{m.Keyword}] 포착 좌클릭! ({m.MatchedRawText}, {m.PassName}, {report.ElapsedMs}ms) -> ({hoverPt.X}, {hoverPt.Y})");
+                        }
+                        else if (verifyReport?.VerifiedMatch != null)
+                        {
+                            OcrMatchResult vm = verifyReport.VerifiedMatch;
+                            string icon = vm.IsGold ? "🪙" : "✅";
+                            string moveTag = didCharacterMove ? $" | 이동감지({stepMovedX:+0;-0;0},{stepMovedY:+0;-0;0}px)" : "";
+                            AppendLog($"{icon} [{vm.Keyword}] 1차({m.MatchedRawText}) → 호버 2차검증({vm.MatchedRawText}, {verifyReport.ElapsedMs}ms) 좌클릭! -> ({hoverPt.X}, {hoverPt.Y}){moveTag}");
+                        }
+
+                        if (!didCharacterMove)
+                            await Task.Delay(cooldownMs, ct);
+                    }
+                    else
+                    {
+                        rejectedCooldownSpots.Add((m.ScreenCenter, Environment.TickCount64 + 450));
+                        AppendLog($"🛡️ [클릭 취소] [{m.Keyword}] 마우스 이동 후 2차 검증 미통과 ({verifyReport?.Reason ?? "검증 실패"}) -> ({hoverPt.X}, {hoverPt.Y})");
+                        await Task.Delay(Math.Min(60, intervalMs), ct);
+                    }
                 }
                 else
                 {
@@ -1591,6 +2124,132 @@ public sealed class MainForm : Form
         }
         catch (OperationCanceledException)
         {
+        }
+    }
+
+    private async Task<(double MovedX, double MovedY, bool DidMove)> MeasureWalkToLootDisplacementAsync(
+        Rectangle captureBounds,
+        OriginReturnTracker.PlayfieldTerrainThumb? preThumb,
+        double itemDx,
+        double itemDy,
+        double itemDistPx,
+        double resScale,
+        CancellationToken ct)
+    {
+        double pickupReachPx = 40.0 * resScale;
+        double expectedWalkPx = Math.Max(0.0, itemDistPx - pickupReachPx);
+        double expectedMoveX = itemDistPx > 1.0 ? itemDx * (expectedWalkPx / itemDistPx) : 0.0;
+        double expectedMoveY = itemDistPx > 1.0 ? itemDy * (expectedWalkPx / itemDistPx) : 0.0;
+        int extraWaitMs = Math.Clamp((int)Math.Round(_settings.ReturnExtraWaitSec * 1000.0), 100, 3000);
+
+        if (expectedWalkPx > 14.0)
+        {
+            int estWalkMs = Math.Clamp((int)Math.Round((expectedWalkPx / resScale) * 3.4), 240, 2100);
+            int elapsed = 0;
+            const int stepMs = 130;
+
+            await Task.Delay(Math.Min(240, estWalkMs), ct);
+            elapsed += Math.Min(240, estWalkMs);
+
+            OriginReturnTracker.PlayfieldTerrainThumb? prevPoll = OriginReturnTracker.CaptureScreenTerrainThumb(captureBounds);
+            while (elapsed < estWalkMs && !ct.IsCancellationRequested)
+            {
+                await Task.Delay(stepMs, ct);
+                elapsed += stepMs;
+                OriginReturnTracker.PlayfieldTerrainThumb? currPoll = OriginReturnTracker.CaptureScreenTerrainThumb(captureBounds);
+                if (OriginReturnTracker.HasTerrainMotionSettled(prevPoll, currPoll))
+                    break;
+                prevPoll = currPoll;
+            }
+        }
+
+        await Task.Delay(extraWaitMs, ct);
+
+        OriginReturnTracker.PlayfieldTerrainThumb? postThumb = OriginReturnTracker.CaptureScreenTerrainThumb(captureBounds);
+        double finalMovedX = expectedMoveX;
+        double finalMovedY = expectedMoveY;
+
+        if (OriginReturnTracker.EstimateCharacterDisplacement(
+                preThumb,
+                postThumb,
+                expectedMoveX,
+                expectedMoveY,
+                maxSearchCells: 26,
+                out double measuredX,
+                out double measuredY,
+                out _))
+        {
+            finalMovedX = measuredX;
+            finalMovedY = measuredY;
+        }
+
+        double movedDist = Math.Sqrt(finalMovedX * finalMovedX + finalMovedY * finalMovedY);
+        bool didMove = movedDist >= 20.0 * resScale;
+        return didMove ? (finalMovedX, finalMovedY, true) : (0.0, 0.0, false);
+    }
+
+    private async Task ExecuteReturnToOriginAsync(
+        Rectangle captureBounds,
+        double totalMovedX,
+        double totalMovedY,
+        int holdMs,
+        bool returnCursor,
+        Keys holdKey,
+        CancellationToken ct)
+    {
+        List<Point> returnSteps = OriginReturnTracker.ComputeSafeReturnClickSteps(
+            captureBounds,
+            totalMovedX,
+            totalMovedY,
+            _settings.ReturnDistanceRatioPercent);
+
+        if (returnSteps.Count == 0)
+            return;
+
+        double resScale = Math.Clamp(captureBounds.Width / 1024.0, 0.65, 3.5);
+        Point charCenter = OriginReturnTracker.GetCharacterScreenCenter(captureBounds);
+
+        await _mouseLock.WaitAsync(ct);
+        try
+        {
+            // Temporarily release 'A' so ground trash item nameplates disappear during the walk-back ground click!
+            _pauseHoldKey = true;
+            if (_settings.EnableKeyHold)
+                NativeInput.SendKeyUp(holdKey);
+
+            await Task.Delay(55, ct);
+            Point prevCursor = NativeInput.GetCurrentCursorPosition();
+
+            foreach (Point stepPt in returnSteps)
+            {
+                if (ct.IsCancellationRequested)
+                    break;
+
+                NativeInput.MoveMouseTo(stepPt.X - 2, stepPt.Y);
+                await Task.Delay(15, ct);
+                NativeInput.MoveMouseTo(stepPt.X, stepPt.Y);
+                await Task.Delay(30, ct);
+                await NativeInput.LeftClickAtCurrentCursorAsync(holdMs, returnCursor: false, prevCursor, ct);
+
+                double stepDist = Math.Sqrt(
+                    (stepPt.X - charCenter.X) * (stepPt.X - charCenter.X) +
+                    (stepPt.Y - charCenter.Y) * (stepPt.Y - charCenter.Y));
+                int walkBackWaitMs = Math.Clamp((int)Math.Round((stepDist / resScale) * 3.2) + 180, 300, 1800);
+
+                AppendLog($"↩️ [원위치 복귀] 아이템 이동 습득 완료 → 원래 사냥 위치({stepPt.X}, {stepPt.Y})로 복귀 이동 중...");
+                await Task.Delay(walkBackWaitMs, ct);
+            }
+
+            if (returnCursor && !ct.IsCancellationRequested)
+                NativeInput.MoveMouseTo(prevCursor.X, prevCursor.Y);
+        }
+        finally
+        {
+            _pauseHoldKey = false;
+            if (_settings.EnableKeyHold && !ct.IsCancellationRequested)
+                NativeInput.SendKeyDown(holdKey);
+
+            _mouseLock.Release();
         }
     }
 

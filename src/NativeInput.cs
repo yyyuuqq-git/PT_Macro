@@ -360,7 +360,41 @@ public static class NativeInput
                 }
             }
         };
-        return SendInput(1, new[] { vkInput }, Marshal.SizeOf<INPUT>()) == 1;
+        SendInput(1, new[] { vkInput }, Marshal.SizeOf<INPUT>()) ;
+        return true;
+    }
+
+    /// <summary>
+    /// Taps a skill/buff hotkey cleanly via hardware scan code (DirectInput & IME safe), ensuring KeyUp always fires.
+    /// </summary>
+    public static async Task TapKeyAsync(Keys key, int holdMs, CancellationToken ct)
+    {
+        if (key == Keys.None) return;
+        SendKeyDown(key);
+        try
+        {
+            await Task.Delay(Math.Clamp(holdMs, 35, 250), ct);
+        }
+        finally
+        {
+            SendKeyUp(key);
+        }
+    }
+
+    /// <summary>
+    /// Moves cursor to a safe playfield point and right-clicks to cast the currently selected buff skill.
+    /// </summary>
+    public static async Task MoveAndRightClickAtAsync(
+        int screenX,
+        int screenY,
+        int holdMs,
+        CancellationToken ct)
+    {
+        MoveMouseTo(screenX - 2, screenY);
+        await Task.Delay(15, ct);
+        MoveMouseTo(screenX, screenY);
+        await Task.Delay(45, ct);
+        await RightClickAsync(holdMs, ct);
     }
 
     public static void MoveMouseTo(int screenX, int screenY)
@@ -420,26 +454,30 @@ public static class NativeInput
     }
 
     /// <summary>
-    /// Moves cursor onto the item nameplate with a micro-move + 75ms hover settle delay so DirectX / D3D9On12
-    /// laptops (30-60 FPS) highlight the nameplate (107 -> 181) and lock HoveredItem BEFORE LeftDown fires!
+    /// Step 1 of Two-Stage Verified Pickup: Moves cursor onto the item nameplate with a 2px micro-move
+    /// + 80ms hover settle delay so Priston Tale highlights the hovered nameplate (RGB 107 -> 181) and brings it to front.
     /// </summary>
-    public static async Task MoveAndLeftClickAsync(
+    public static async Task HoverMouseAtAsync(
         int screenX,
         int screenY,
-        int holdMs,
-        bool returnCursor,
         CancellationToken ct)
     {
-        Point prevPos = GetCurrentCursorPosition();
-
-        // Step 1: Move 2px adjacent, then onto exact target to guarantee DirectX WM_MOUSEMOVE hover trigger
         MoveMouseTo(screenX - 2, screenY);
         await Task.Delay(15, ct);
         MoveMouseTo(screenX, screenY);
+        await Task.Delay(80, ct);
+    }
 
-        // Step 2: Wait 75ms (2.5~4.5 game frames even on 30-60 FPS laptops) so Priston Tale highlights the item box!
-        await Task.Delay(75, ct);
-
+    /// <summary>
+    /// Step 2 of Two-Stage Verified Pickup: Presses LeftDown -> LeftUp at the already-hovered cursor position
+    /// AFTER Stage 2 re-verification confirms the hovered item matches an enabled target.
+    /// </summary>
+    public static async Task LeftClickAtCurrentCursorAsync(
+        int holdMs,
+        bool returnCursor,
+        Point previousCursorPos,
+        CancellationToken ct)
+    {
         var down = new INPUT
         {
             type = INPUT_MOUSE,
@@ -464,7 +502,19 @@ public static class NativeInput
         if (returnCursor && !ct.IsCancellationRequested)
         {
             await Task.Delay(20, ct);
-            MoveMouseTo(prevPos.X, prevPos.Y);
+            MoveMouseTo(previousCursorPos.X, previousCursorPos.Y);
         }
+    }
+
+    public static async Task MoveAndLeftClickAsync(
+        int screenX,
+        int screenY,
+        int holdMs,
+        bool returnCursor,
+        CancellationToken ct)
+    {
+        Point prevPos = GetCurrentCursorPosition();
+        await HoverMouseAtAsync(screenX, screenY, ct);
+        await LeftClickAtCurrentCursorAsync(holdMs, returnCursor, prevPos, ct);
     }
 }

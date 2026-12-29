@@ -18,7 +18,8 @@ public sealed record TemplateMatchHit(
     Point ScreenCenter,
     double ScorePercent,
     bool IsGold,
-    string Detail);
+    string Detail,
+    Rectangle ScreenBox = default);
 
 public sealed class ImageTemplateMatcher
 {
@@ -476,13 +477,17 @@ public sealed class ImageTemplateMatcher
 
             if (onList.Count >= 18 && normSq > 1e-5)
             {
+                int resolvedExpectedBoxWidth = expectedBoxWidth > 0
+                    ? expectedBoxWidth
+                    : (!entry.IsGoldCurrency ? mw + 10 : 0);
+
                 return new CompiledTemplate
                 {
                     Entry = entry,
                     UseTooltipGlyphMask = true,
                     Width = mw,
                     Height = mh,
-                    ExpectedBoxWidth = expectedBoxWidth,
+                    ExpectedBoxWidth = resolvedExpectedBoxWidth,
                     MaskGrid = grid,
                     OnPoints = onList.ToArray(),
                     OffPoints = offList.ToArray(),
@@ -699,6 +704,7 @@ public sealed class ImageTemplateMatcher
             }
         }
 
+        byte[] min5Arr = new byte[w * h];
         float[] sig = new float[w * h];
         bool[] borderMap = new bool[w * h];
 
@@ -713,6 +719,7 @@ public sealed class ImageTemplateMatcher
                 if (y >= 2 && hMin[(y - 2) * w + x] < min5) min5 = hMin[(y - 2) * w + x];
                 if (y + 1 < h && hMin[(y + 1) * w + x] < min5) min5 = hMin[(y + 1) * w + x];
                 if (y + 2 < h && hMin[(y + 2) * w + x] < min5) min5 = hMin[(y + 2) * w + x];
+                min5Arr[p] = min5;
 
                 byte r = rArr[p], g = gArr[p], b = bArr[p];
                 byte gr = grayArr[p], ch = chromaArr[p];
@@ -942,6 +949,85 @@ public sealed class ImageTemplateMatcher
                         }
                         if (badSyllable)
                             continue;
+
+                        // Anti-Substring Guard: walk outward ONLY while still inside the same dark bordered nameplate box!
+                        int extraLeftSig = 0;
+                        int maxLeftScan = Math.Max(1, x - 13);
+                        int noBorderLeft = 0;
+                        for (int lx = x - 2; lx >= maxLeftScan; lx--)
+                        {
+                            bool hasHorizFrame = (bandBorderPrefix[topBy * pw + lx + 1] > bandBorderPrefix[topBy * pw + lx]) ||
+                                                 (bandBorderPrefix[botBy * pw + lx + 1] > bandBorderPrefix[botBy * pw + lx]);
+                            if (!hasHorizFrame)
+                            {
+                                noBorderLeft++;
+                                if (noBorderLeft >= 2) break; // Exited the nameplate box!
+                            }
+                            else
+                            {
+                                noBorderLeft = 0;
+                            }
+
+                            int wallRows = 0;
+                            for (int dy = 0; dy < th; dy++)
+                            {
+                                int wp = (y + dy) * w + lx;
+                                if ((grayArr[wp] - min5Arr[wp]) >= 11 && rArr[wp] > gArr[wp] && (rArr[wp] - bArr[wp]) >= 18)
+                                    wallRows++;
+                            }
+                            if (wallRows >= Math.Max(5, th - 6))
+                                break; // Reached left vertical gold border wall!
+
+                            if (lx <= x - 3)
+                            {
+                                for (int dy = 1; dy < th - 1; dy++)
+                                {
+                                    int sp = (y + dy) * w + lx;
+                                    if (sig[sp] >= 22f && chromaArr[sp] <= 26) extraLeftSig++;
+                                }
+                            }
+                        }
+                        if (extraLeftSig >= 6)
+                            continue;
+
+                        int extraRightSig = 0;
+                        int maxRightScan = Math.Min(w - 2, x + tw + 12);
+                        int noBorderRight = 0;
+                        for (int rx = x + tw + 1; rx <= maxRightScan; rx++)
+                        {
+                            bool hasHorizFrame = (bandBorderPrefix[topBy * pw + rx + 1] > bandBorderPrefix[topBy * pw + rx]) ||
+                                                 (bandBorderPrefix[botBy * pw + rx + 1] > bandBorderPrefix[botBy * pw + rx]);
+                            if (!hasHorizFrame)
+                            {
+                                noBorderRight++;
+                                if (noBorderRight >= 2) break; // Exited the nameplate box!
+                            }
+                            else
+                            {
+                                noBorderRight = 0;
+                            }
+
+                            int wallRows = 0;
+                            for (int dy = 0; dy < th; dy++)
+                            {
+                                int wp = (y + dy) * w + rx;
+                                if ((grayArr[wp] - min5Arr[wp]) >= 11 && rArr[wp] > gArr[wp] && (rArr[wp] - bArr[wp]) >= 18)
+                                    wallRows++;
+                            }
+                            if (wallRows >= Math.Max(5, th - 6))
+                                break; // Reached right vertical gold border wall!
+
+                            if (rx >= x + tw + 2)
+                            {
+                                for (int dy = 1; dy < th - 1; dy++)
+                                {
+                                    int sp = (y + dy) * w + rx;
+                                    if (sig[sp] >= 22f && chromaArr[sp] <= 26) extraRightSig++;
+                                }
+                            }
+                        }
+                        if (extraRightSig >= 6)
+                            continue;
                     }
 
                     // Determine safe click coordinate (if overlapped, click top-left exposed strip!)
@@ -960,16 +1046,29 @@ public sealed class ImageTemplateMatcher
                     if (isPointExcluded != null && isPointExcluded(screenPt))
                         continue;
 
+                    int boxLocalL = tmpl.Entry.IsGoldCurrency ? Math.Max(0, x - 24) : Math.Max(0, x - 5);
+                    int boxLocalR = Math.Min(w - 1, x + tw + 4);
+                    int boxLocalT = topBy;
+                    int boxLocalB = Math.Min(h - 1, topBy + 17);
+                    var screenBox = new Rectangle(
+                        captureRect.Left + (int)Math.Round(boxLocalL * scaleX),
+                        captureRect.Top + (int)Math.Round(boxLocalT * scaleY),
+                        Math.Max(16, (int)Math.Round((boxLocalR - boxLocalL + 1) * scaleX)),
+                        Math.Max(12, (int)Math.Round((boxLocalB - boxLocalT + 1) * scaleY)));
+
                     string scaleLabel = Math.Abs(scaleX - scaleY) < 0.02
                         ? $"배율{scaleX:F2}x·정밀일치"
                         : $"와이드{scaleX:F2}x{scaleY:F2}·정밀일치";
+                    if (overlapDetected)
+                        scaleLabel += "·겹침";
 
                     AddWithNms(hits, new TemplateMatchHit(
                         tmpl.Entry.Name,
                         screenPt,
                         Math.Round(Math.Min(100.0, corr * 100.0), 1),
                         tmpl.Entry.IsGoldCurrency,
-                        scaleLabel));
+                        scaleLabel,
+                        screenBox));
                 }
             }
         }
@@ -1185,13 +1284,20 @@ public sealed class ImageTemplateMatcher
 
                     if (isPointExcluded == null || !isPointExcluded(screenPt))
                     {
+                        var screenBox = new Rectangle(
+                            captureRect.Left + box.Left,
+                            captureRect.Top + box.Top,
+                            box.Width,
+                            box.Bottom - box.Top + 1);
+
                         string detail = bestWasOccluded ? "겹침투시·안전클릭" : "배경제거·이름표일치";
                         AddWithNms(hits, new TemplateMatchHit(
                             bestTmpl.Entry.Name,
                             screenPt,
                             Math.Round(bestBoxScore * 100.0, 1),
                             bestTmpl.Entry.IsGoldCurrency,
-                            detail));
+                            detail,
+                            screenBox));
                     }
                 }
             }
@@ -1246,7 +1352,8 @@ public sealed class ImageTemplateMatcher
                                 screenPt,
                                 Math.Round(score * 100.0, 1),
                                 tmpl.Entry.IsGoldCurrency,
-                                "배경제거·아이콘전경일치"));
+                                "배경제거·아이콘전경일치",
+                                new Rectangle(captureRect.Left + x, captureRect.Top + y, tmpl.Width, tmpl.Height)));
                         }
                     }
                 }
@@ -1525,7 +1632,7 @@ public sealed class ImageTemplateMatcher
             tmpl.ExpectedBoxWidth > 0 &&
             box.HasLeftWall &&
             box.HasRightWall &&
-            Math.Abs(box.Width - tmpl.ExpectedBoxWidth) > 5)
+            Math.Abs(box.Width - tmpl.ExpectedBoxWidth) > 7)
         {
             return false;
         }
@@ -1577,6 +1684,29 @@ public sealed class ImageTemplateMatcher
                     !VerifyPrecedingDigitsXRay(wx, wy, box, allBoxes, fgFont, xrayFont, anyBorderOrBevel, w, h))
                 {
                     continue;
+                }
+
+                // Anti-Substring Guard in native box (blocks '스틱코어' inside '미스틱코어'/'유니온스틱코어', '기력약(특)' inside '기력약(특)x2'):
+                if (!tmpl.Entry.IsGoldCurrency)
+                {
+                    int extraLeftInk = 0, extraRightInk = 0;
+                    int iy0 = Math.Max(0, box.Top + 3);
+                    int iy1 = Math.Min(h - 1, box.Bottom - 2);
+                    for (int py = iy0; py <= iy1; py++)
+                    {
+                        for (int px = box.Left + 2; px <= wx - 3; px++)
+                        {
+                            if (GetXRayPixelInkState(px, py, box, allBoxes, fgFont, xrayFont, anyBorderOrBevel, w) == 1)
+                                extraLeftInk++;
+                        }
+                        for (int px = wx + tmpl.Width + 2; px <= box.Right - 2; px++)
+                        {
+                            if (GetXRayPixelInkState(px, py, box, allBoxes, fgFont, xrayFont, anyBorderOrBevel, w) == 1)
+                                extraRightInk++;
+                        }
+                    }
+                    if (extraLeftInk >= 5 || extraRightInk >= 5)
+                        continue;
                 }
 
                 double sc = EvaluateGlyphAtXRay(wx, wy, tmpl, box, allBoxes, fgFont, xrayFont, anyBorderOrBevel, w);

@@ -17,7 +17,14 @@ public sealed record OcrMatchResult(
     string MatchedRawText,
     Point ScreenCenter,
     string PassName,
-    bool IsGold = false);
+    bool IsGold = false,
+    Rectangle ScreenBox = default);
+
+public sealed record PreClickVerifyReport(
+    bool IsVerified,
+    OcrMatchResult? VerifiedMatch,
+    string Reason,
+    long ElapsedMs);
 
 public sealed record OcrScanReport(
     OcrMatchResult? Match,
@@ -28,7 +35,8 @@ public sealed record OcrScanReport(
     string? ErrorMessage = null,
     Rectangle CaptureBounds = default,
     string CaptureSource = "",
-    Bitmap? DiagnosticSnapshot = null);
+    Bitmap? DiagnosticSnapshot = null,
+    IReadOnlyList<OcrMatchResult>? AllMatches = null);
 
 public sealed class OcrScanner : IDisposable
 {
@@ -200,7 +208,8 @@ public sealed class OcrScanner : IDisposable
         MacroSettings settings,
         IntPtr ownWindowHandle,
         bool collectAllItems = false,
-        bool buildDiagnosticSnapshot = false)
+        bool buildDiagnosticSnapshot = false,
+        IReadOnlyList<Point>? temporarilyExcludedSpots = null)
     {
         Rectangle captureRect = ResolveCaptureBounds(settings, ownWindowHandle, out IntPtr gameHwnd, out string captureSource);
         if (captureRect.Width <= 4 || captureRect.Height <= 4)
@@ -234,9 +243,7 @@ public sealed class OcrScanner : IDisposable
                 captureSource);
         }
 
-        Func<Point, bool>? isPointExcluded = ownWindowHandle != IntPtr.Zero
-            ? pt => NativeInput.IsPointCoveredByOwnWindow(ownWindowHandle, pt)
-            : null;
+        Func<Point, bool>? isPointExcluded = BuildExclusionPredicate(ownWindowHandle, temporarilyExcludedSpots);
 
         return await ScanInternalAsync(
             rawBitmap,
@@ -246,6 +253,249 @@ public sealed class OcrScanner : IDisposable
             isPointExcluded,
             collectAllItems,
             buildDiagnosticSnapshot);
+    }
+
+    private static Func<Point, bool>? BuildExclusionPredicate(
+        IntPtr ownWindowHandle,
+        IReadOnlyList<Point>? temporarilyExcludedSpots)
+    {
+        bool hasWindow = ownWindowHandle != IntPtr.Zero;
+        bool hasSpots = temporarilyExcludedSpots != null && temporarilyExcludedSpots.Count > 0;
+        if (!hasWindow && !hasSpots)
+            return null;
+
+        return pt =>
+        {
+            if (hasWindow && NativeInput.IsPointCoveredByOwnWindow(ownWindowHandle, pt))
+                return true;
+
+            if (hasSpots)
+            {
+                for (int i = 0; i < temporarilyExcludedSpots!.Count; i++)
+                {
+                    Point bad = temporarilyExcludedSpots[i];
+                    if (Math.Abs(pt.X - bad.X) <= 20 && Math.Abs(pt.Y - bad.Y) <= 14)
+                        return true;
+                }
+            }
+            return false;
+        };
+    }
+
+    /// <summary>
+    /// Stage 2 Pre-Click Hover Re-Verification:
+    /// Called AFTER moving the mouse cursor over the candidate item and waiting 80ms for hover highlight,
+    /// RIGHT BEFORE pressing LeftDown. Captures a tight ROI around the cursor, re-checks the configured
+    /// match rate (ImageMatchThresholdPercent), and verifies that the highlighted item box directly under
+    /// the cursor is genuinely an enabled target item (never empty ground or an overlapping non-target item).
+    /// </summary>
+    public async Task<PreClickVerifyReport> VerifyHoveredTargetBeforeClickAsync(
+        MacroSettings settings,
+        Point hoverScreenPt,
+        OcrMatchResult stage1Match,
+        IntPtr ownWindowHandle)
+    {
+        Rectangle vs = SystemInformation.VirtualScreen;
+        const int halfW = 170;
+        const int halfH = 85;
+
+        var desiredRoi = new Rectangle(
+            hoverScreenPt.X - halfW,
+            hoverScreenPt.Y - halfH,
+            halfW * 2,
+            halfH * 2);
+
+        Rectangle roiRect = Rectangle.Intersect(vs, desiredRoi);
+        if (roiRect.Width < 36 || roiRect.Height < 24)
+        {
+            return new PreClickVerifyReport(false, null, "검증 캡처 영역 부족", 0);
+        }
+
+        _ = ResolveCaptureBounds(settings, ownWindowHandle, out IntPtr gameHwnd, out _);
+        Bitmap roiBitmap;
+        try
+        {
+            roiBitmap = CaptureScreenRegion(roiRect, gameHwnd);
+        }
+        catch (Exception ex)
+        {
+            return new PreClickVerifyReport(false, null, $"2차 캡처 실패: {ex.Message}", 0);
+        }
+
+        Func<Point, bool>? isPointExcluded = ownWindowHandle != IntPtr.Zero
+            ? pt => NativeInput.IsPointCoveredByOwnWindow(ownWindowHandle, pt)
+            : null;
+
+        return await VerifyHoveredInternalAsync(
+            roiBitmap,
+            roiRect,
+            hoverScreenPt,
+            stage1Match,
+            settings,
+            isPointExcluded);
+    }
+
+    public async Task<PreClickVerifyReport> VerifyHoveredBitmapForTestAsync(
+        Bitmap fullTestBitmap,
+        Point hoverScreenPt,
+        OcrMatchResult stage1Match,
+        MacroSettings settings)
+    {
+        var bounds = new Rectangle(0, 0, fullTestBitmap.Width, fullTestBitmap.Height);
+        var desiredRoi = new Rectangle(hoverScreenPt.X - 170, hoverScreenPt.Y - 85, 340, 170);
+        Rectangle roiRect = Rectangle.Intersect(bounds, desiredRoi);
+        if (roiRect.Width < 36 || roiRect.Height < 24)
+            return new PreClickVerifyReport(false, null, "테스트 ROI 부족", 0);
+
+        var roiCrop = new Bitmap(roiRect.Width, roiRect.Height, PixelFormat.Format32bppArgb);
+        using (Graphics g = Graphics.FromImage(roiCrop))
+        {
+            g.DrawImage(fullTestBitmap, new Rectangle(0, 0, roiRect.Width, roiRect.Height), roiRect, GraphicsUnit.Pixel);
+        }
+
+        return await VerifyHoveredInternalAsync(
+            roiCrop,
+            roiRect,
+            hoverScreenPt,
+            stage1Match,
+            settings,
+            isPointExcluded: null);
+    }
+
+    private async Task<PreClickVerifyReport> VerifyHoveredInternalAsync(
+        Bitmap roiBitmap,
+        Rectangle roiRect,
+        Point hoverScreenPt,
+        OcrMatchResult stage1Match,
+        MacroSettings settings,
+        Func<Point, bool>? isPointExcluded)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+
+        Point expectedBoxPt = (stage1Match.IsGold && settings.GoldClickTargetMode == 1 && !stage1Match.PassName.Contains("겹침"))
+            ? new Point(hoverScreenPt.X, hoverScreenPt.Y - 24)
+            : hoverScreenPt;
+
+        // 1. Detect bright-white hovered nameplate boxes (RGB >= 148) inside roiBitmap BEFORE ScanInternalAsync disposes it
+        List<Rectangle> localHoveredWhite = ExtractDarkNameplateRegions(roiBitmap, minStrokeGray: 148);
+        var hoveredWhiteBoxes = localHoveredWhite
+            .Select(r => new Rectangle(roiRect.Left + r.X, roiRect.Top + r.Y, r.Width, r.Height))
+            .ToList();
+
+        Rectangle? activeHoveredBox = null;
+        long bestHoverDist = long.MaxValue;
+        foreach (Rectangle hb in hoveredWhiteBoxes)
+        {
+            Rectangle checkZone = Rectangle.Inflate(hb, 12, 10);
+            if (checkZone.Contains(expectedBoxPt))
+            {
+                Point hCenter = new(hb.Left + hb.Width / 2, hb.Top + hb.Height / 2);
+                long d = DistanceSq(hCenter, expectedBoxPt);
+                if (d < bestHoverDist)
+                {
+                    bestHoverDist = d;
+                    activeHoveredBox = hb;
+                }
+            }
+        }
+
+        // Also check if another nearby item box within 30px stole the hover highlight!
+        if (!activeHoveredBox.HasValue)
+        {
+            foreach (Rectangle hb in hoveredWhiteBoxes)
+            {
+                Point hCenter = new(hb.Left + hb.Width / 2, hb.Top + hb.Height / 2);
+                if (Math.Abs(hCenter.X - expectedBoxPt.X) <= 42 && Math.Abs(hCenter.Y - expectedBoxPt.Y) <= 24)
+                {
+                    activeHoveredBox = hb;
+                    break;
+                }
+            }
+        }
+
+        // 2. Re-run full match-rate & whitelist verification on the hovered ROI
+        OcrScanReport roiReport = await ScanInternalAsync(
+            roiBitmap,
+            roiRect,
+            "호버2차검증",
+            settings,
+            isPointExcluded,
+            collectAllItems: false,
+            buildDiagnosticSnapshot: false);
+
+        IReadOnlyList<OcrMatchResult> candidates = roiReport.AllMatches
+            ?? (roiReport.Match != null ? new[] { roiReport.Match } : Array.Empty<OcrMatchResult>());
+
+        OcrMatchResult? bestVerified = null;
+        long bestCandDist = long.MaxValue;
+
+        foreach (OcrMatchResult cand in candidates)
+        {
+            bool coversCursor;
+            if (cand.ScreenBox.Width > 0 && cand.ScreenBox.Height > 0)
+            {
+                Rectangle hitZone = Rectangle.Inflate(cand.ScreenBox, 10, 9);
+                coversCursor = hitZone.Contains(expectedBoxPt);
+                if (!coversCursor && cand.IsGold && settings.GoldClickTargetMode == 1)
+                {
+                    coversCursor = Math.Abs(cand.ScreenCenter.X - hoverScreenPt.X) <= 28 &&
+                                   Math.Abs(cand.ScreenCenter.Y - hoverScreenPt.Y) <= 22;
+                }
+            }
+            else
+            {
+                coversCursor = Math.Abs(cand.ScreenCenter.X - hoverScreenPt.X) <= 36 &&
+                               Math.Abs(cand.ScreenCenter.Y - hoverScreenPt.Y) <= 18;
+            }
+
+            if (!coversCursor)
+                continue;
+
+            // If Priston Tale highlighted a nameplate box in bright white (RGB ~181),
+            // verify that THIS matched target box IS that highlighted front box (not an occluded dim box behind a trash item!)
+            if (activeHoveredBox.HasValue && cand.ScreenBox.Width > 0 && cand.ScreenBox.Height > 0)
+            {
+                Rectangle hBox = activeHoveredBox.Value;
+                int candCy = cand.ScreenBox.Top + cand.ScreenBox.Height / 2;
+                int hCy = hBox.Top + hBox.Height / 2;
+
+                if (Math.Abs(candCy - hCy) > 8)
+                    continue;
+
+                int ovL = Math.Max(cand.ScreenBox.Left, hBox.Left);
+                int ovR = Math.Min(cand.ScreenBox.Right, hBox.Right);
+                if (ovR <= ovL)
+                    continue;
+
+                // The bright-white hovered nameplate must not protrude outside the matched target box
+                // (blocks wider/shifted overlapping front items like [커틀러스] over [42원] or [미스틱코어] over [스틱코어]!)
+                if (hBox.Left < cand.ScreenBox.Left - 10 || hBox.Right > cand.ScreenBox.Right + 10)
+                    continue;
+            }
+
+            long dist = DistanceSq(cand.ScreenCenter, hoverScreenPt);
+            if (dist < bestCandDist)
+            {
+                bestCandDist = dist;
+                bestVerified = cand;
+            }
+        }
+
+        sw.Stop();
+        if (bestVerified != null)
+        {
+            return new PreClickVerifyReport(
+                true,
+                bestVerified,
+                $"2차재검증통과({bestVerified.MatchedRawText})",
+                sw.ElapsedMilliseconds);
+        }
+
+        string failReason = activeHoveredBox.HasValue
+            ? "호버된 앞쪽 아이템이 습득 대상과 불일치(다른 아이템 겹침 차단)"
+            : "마우스 위치 재스캔 일치율 미달 또는 아이템 이동/빈 바닥(오클릭 차단)";
+
+        return new PreClickVerifyReport(false, null, failReason, sw.ElapsedMilliseconds);
     }
 
     private async Task<OcrScanReport> ScanInternalAsync(
@@ -300,7 +550,8 @@ public sealed class OcrScanner : IDisposable
                             $"{hit.ScorePercent:F0}% 일치",
                             clickPt,
                             hit.Detail,
-                            IsGold: hit.IsGold);
+                            IsGold: hit.IsGold,
+                            ScreenBox: hit.ScreenBox);
 
                         if (hit.IsGold)
                         {
@@ -366,6 +617,10 @@ public sealed class OcrScanner : IDisposable
 
                 if (!useOcr)
                 {
+                    var combinedImgMatches = new List<OcrMatchResult>(namedMatches.Count + goldMatches.Count);
+                    combinedImgMatches.AddRange(namedMatches);
+                    combinedImgMatches.AddRange(goldMatches);
+
                     OcrMatchResult? imgChoice = PickClosestMatch(namedMatches, characterCenter)
                                              ?? PickClosestMatch(goldMatches, characterCenter);
 
@@ -383,7 +638,8 @@ public sealed class OcrScanner : IDisposable
                         null,
                         captureRect,
                         captureSource,
-                        diagBmp);
+                        diagBmp,
+                        combinedImgMatches);
                 }
 
                 // Optional General Keyword OCR Passes (only when DetectionStrategy is 1 or 2)
@@ -466,6 +722,10 @@ public sealed class OcrScanner : IDisposable
                     goldMatches.AddRange(gList);
                 }
 
+                var combinedAllMatches = new List<OcrMatchResult>(namedMatches.Count + goldMatches.Count);
+                combinedAllMatches.AddRange(namedMatches);
+                combinedAllMatches.AddRange(goldMatches);
+
                 OcrMatchResult? finalMatch = PickClosestMatch(namedMatches, characterCenter)
                                           ?? PickClosestMatch(goldMatches, characterCenter);
 
@@ -483,7 +743,8 @@ public sealed class OcrScanner : IDisposable
                     null,
                     captureRect,
                     captureSource,
-                    finalDiag);
+                    finalDiag,
+                    combinedAllMatches);
             }
             catch (Exception ex)
             {
@@ -647,7 +908,8 @@ public sealed class OcrScanner : IDisposable
                     $"이름표OCR:'{text.Trim()}'",
                     clickPt,
                     "해상도무관·이름표검증OCR",
-                    IsGold: matchedEntry.IsGoldCurrency);
+                    IsGold: matchedEntry.IsGoldCurrency,
+                    ScreenBox: screenBox);
 
                 var detItem = new OcrDetectedItem(
                     $"🎯{matchedEntry.Name}[{text.Trim()}]",
@@ -805,12 +1067,12 @@ public sealed class OcrScanner : IDisposable
     /// Requires: low-chroma dark box interior + neutral bright font strokes + warm gold/olive frame pixels.
     /// Returns 0 regions on empty dirt/leaves/trees.
     /// </summary>
-    private static List<Rectangle> ExtractDarkNameplateRegions(Bitmap rawBmp)
+    private static List<Rectangle> ExtractDarkNameplateRegions(Bitmap rawBmp, byte minStrokeGray = 58)
     {
         var boxes = new List<Rectangle>();
         int w = rawBmp.Width;
         int h = rawBmp.Height;
-        if (w < 32 || h < 24)
+        if (w < 32 || h < 20)
             return boxes;
 
         byte[] rArr = new byte[w * h];
@@ -853,7 +1115,7 @@ public sealed class OcrScanner : IDisposable
                     grayArr[p] = gr;
                     chromaArr[p] = ch;
 
-                    if (gr >= 8 && gr <= 88 && ch <= 46)
+                    if (gr <= 92 && ch <= 46)
                         darkBg[p] = true;
 
                     if (r > g && g >= (b > 8 ? b - 8 : 0) && (r - b) >= 14 && r >= 56 && r <= 215)
@@ -879,7 +1141,7 @@ public sealed class OcrScanner : IDisposable
             {
                 int p = row + x;
                 byte gr = grayArr[p];
-                if (gr < 58)
+                if (gr < minStrokeGray)
                     continue;
 
                 int r3 = (rArr[p - 1] + rArr[p] + rArr[p + 1]) / 3;

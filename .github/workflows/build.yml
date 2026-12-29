@@ -1,0 +1,54 @@
+name: Build and Release PT_Macro
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Publish compressed single-file PT_Macro.exe
+        run: dotnet publish src/PT_Macro.csproj -c Release -r win-x64 -o publish_out
+
+      - name: Package PT_Macro_Latest.zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path "release_pkg" -Force | Out-Null
+          Copy-Item "publish_out/PT_Macro.exe" "release_pkg/PT_Macro.exe" -Force
+          if (Test-Path "templates") {
+            Copy-Item "templates" "release_pkg/templates" -Recurse -Force
+          }
+          if (Test-Path "settings.json") {
+            Copy-Item "settings.json" "release_pkg/settings.json" -Force
+          }
+          Compress-Archive -Path "release_pkg/*" -DestinationPath "PT_Macro_Latest.zip" -Force
+
+      - name: Publish to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: "PT_Macro 최신 자동 빌드 (v1.0.${{ github.run_number }})"
+          body: |
+            ### 노트북 / 다른 PC 다운로드 안내 (별도 설치 불필요)
+            - **`PT_Macro_Latest.zip`** *(권장)*: 최신 `PT_Macro.exe` + `templates`(아이템 이미지) + `settings.json` 전체 묶음입니다. 압축을 풀고 `PT_Macro.exe`를 실행하세요.
+            - **`PT_Macro.exe`**: 기존 폴더의 `templates`와 `settings.json`은 그대로 두고 실행 파일만 최신 버전으로 교체할 때 받으세요.
+          files: |
+            PT_Macro_Latest.zip
+            publish_out/PT_Macro.exe
+          make_latest: true

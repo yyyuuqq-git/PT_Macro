@@ -1,15 +1,41 @@
 {
   "EnableKeyHold": true,
   "HoldKeyName": "A",
-  "HoldMode": 0,
-  "HoldRefreshMs": 25,
+  "HoldMode": 2,
+  "HoldRefreshMs": 40,
   "EnableRightClick": true,
   "RightClickMinSec": 2.5,
   "RightClickMaxSec": 2.5,
-  "MouseClickHoldMs": 60,
+  "MouseClickHoldMs": 50,
+  "EnableAutoBuff": true,
+  "MainAttackKeyName": "F1",
+  "BuffCastDelaySec": 3,
+  "CastBuffsOnStart": true,
+  "BuffSlots": [
+    {
+      "Enabled": true,
+      "KeyName": "F2",
+      "IntervalSec": 305
+    },
+    {
+      "Enabled": true,
+      "KeyName": "F3",
+      "IntervalSec": 162
+    },
+    {
+      "Enabled": true,
+      "KeyName": "F4",
+      "IntervalSec": 122
+    },
+    {
+      "Enabled": false,
+      "KeyName": "F5",
+      "IntervalSec": 300
+    }
+  ],
   "EnableOcrLeftClick": true,
   "DetectionStrategy": 0,
-  "ImageMatchThresholdPercent": 95,
+  "ImageMatchThresholdPercent": 85,
   "ShowBackgroundRemovedPreview": true,
   "ImageTemplates": [
     {
@@ -63,37 +89,84 @@
     {
       "Name": "\uC720\uB2C8\uC628\uC2A4\uD2F1\uCF54\uC5B4",
       "FileName": "file_191631_\uC720\uB2C8\uC628\uC2A4\uD2F1\uCF54\uC5B4.png",
-      "Enabled": true,
+      "Enabled": false,
       "IsGoldCurrency": false
     },
     {
       "Name": "\uC2A4\uD2F1\uCF54\uC5B4",
       "FileName": "file_191640_\uC2A4\uD2F1\uCF54\uC5B4.png",
-      "Enabled": true,
+      "Enabled": false,
       "IsGoldCurrency": false
     },
     {
       "Name": "\uC720\uB2C8\uC628\uC11C\uBA3C\uCF54\uC5B4",
       "FileName": "file_193841_\uC720\uB2C8\uC628\uC11C\uBA3C\uCF54\uC5B4.png",
+      "Enabled": false,
+      "IsGoldCurrency": false
+    },
+    {
+      "Name": "\uB8E8\uB3CC\uD504\uC758 \uBFD4",
+      "FileName": "file_185055_\uB8E8\uB3CC\uD504\uC758 \uBFD4.png",
+      "Enabled": true,
+      "IsGoldCurrency": false
+    },
+    {
+      "Name": "\uBAA9\uB3C4\uB9AC",
+      "FileName": "file_185101_\uBAA9\uB3C4\uB9AC.png",
+      "Enabled": true,
+      "IsGoldCurrency": false
+    },
+    {
+      "Name": "\uAE08\uBC29\uC6B8",
+      "FileName": "file_185107_\uAE08\uBC29\uC6B8.png",
+      "Enabled": true,
+      "IsGoldCurrency": false
+    },
+    {
+      "Name": "\uC19C",
+      "FileName": "file_185112_\uC19C.png",
+      "Enabled": true,
+      "IsGoldCurrency": false
+    },
+    {
+      "Name": "\uB2E8\uCD94",
+      "FileName": "file_185117_\uB2E8\uCD94.png",
+      "Enabled": true,
+      "IsGoldCurrency": false
+    },
+    {
+      "Name": "\uC120\uBB3C \uC8FC\uBA38\uB2C8",
+      "FileName": "file_185123_\uC120\uBB3C \uC8FC\uBA38\uB2C8.png",
+      "Enabled": true,
+      "IsGoldCurrency": false
+    },
+    {
+      "Name": "\uCD08\uB85D \uC637\uAC10",
+      "FileName": "file_185154_\uCD08\uB85D \uC637\uAC10.png",
       "Enabled": true,
       "IsGoldCurrency": false
     }
   ],
-  "TargetKeywords": "\uB9C8\uB825 \uC5BC\uC74C, \uC774\uB370\uD0C0\uC2A4 \uC870\uAC01, \uAE30\uB825\uC57D(\uD2B9)",
-  "AllowPartialMatch": true,
+  "TargetKeywords": "",
+  "AllowPartialMatch": false,
   "EnableGoldCoinPickup": true,
   "GoldClickTargetMode": 0,
-  "OcrIntervalMs": 120,
-  "LeftClickCooldownMs": 180,
+  "OcrIntervalMs": 40,
+  "LeftClickCooldownMs": 80,
   "UpscaleFactor": 2.5,
   "PreprocessMode": 0,
+  "EnablePreClickVerification": true,
   "ReturnCursorAfterClick": false,
+  "EnableReturnToOrigin": false,
+  "ReturnMinMoveDistancePx": 75,
+  "ReturnDistanceRatioPercent": 100,
+  "ReturnExtraWaitSec": 1,
   "AutoTrackGameWindow": true,
-  "UseCustomRegion": false,
-  "RegionX": 0,
-  "RegionY": 0,
-  "RegionWidth": 1920,
-  "RegionHeight": 1080,
+  "UseCustomRegion": true,
+  "RegionX": 1947,
+  "RegionY": 90,
+  "RegionWidth": 1019,
+  "RegionHeight": 719,
   "ToggleHotkey": "F8",
   "EmergencyStopHotkey": "F9",
   "TestOcrHotkey": "F7"

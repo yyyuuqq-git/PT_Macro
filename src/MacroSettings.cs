@@ -2,6 +2,13 @@ using System.Text.Json;
 
 namespace PT_Macro;
 
+public sealed class BuffSkillSlot
+{
+    public bool Enabled { get; set; } = false;
+    public string KeyName { get; set; } = "F2";
+    public double IntervalSec { get; set; } = 180.0;
+}
+
 public sealed class MacroSettings
 {
     // 1. Key Hold Settings
@@ -15,6 +22,13 @@ public sealed class MacroSettings
     public double RightClickMinSec { get; set; } = 3.0;
     public double RightClickMaxSec { get; set; } = 10.0;
     public int MouseClickHoldMs { get; set; } = 60;
+
+    // 2-B. Periodic Buff Skill Cast & Attack Key Restore Settings
+    public bool EnableAutoBuff { get; set; } = false;
+    public string MainAttackKeyName { get; set; } = "F1";
+    public double BuffCastDelaySec { get; set; } = 1.3;
+    public bool CastBuffsOnStart { get; set; } = true;
+    public List<BuffSkillSlot> BuffSlots { get; set; } = new();
 
     // 3. Image Template & OCR Left-Click Settings
     public bool EnableOcrLeftClick { get; set; } = true;
@@ -40,7 +54,14 @@ public sealed class MacroSettings
     public int LeftClickCooldownMs { get; set; } = 180;
     public double UpscaleFactor { get; set; } = 2.5;
     public int PreprocessMode { get; set; } = 0;
+    public bool EnablePreClickVerification { get; set; } = true;
     public bool ReturnCursorAfterClick { get; set; } = false;
+
+    // Return-to-Origin After Moving for Item Pickup
+    public bool EnableReturnToOrigin { get; set; } = true;
+    public int ReturnMinMoveDistancePx { get; set; } = 75;
+    public int ReturnDistanceRatioPercent { get; set; } = 100;
+    public double ReturnExtraWaitSec { get; set; } = 0.3;
 
     // Capture Region
     public bool AutoTrackGameWindow { get; set; } = true;
@@ -112,6 +133,20 @@ public sealed class MacroSettings
         if (ImageTemplates == null || ImageTemplates.Count == 0)
         {
             ImageTemplates = ImageTemplateMatcher.CreateDefaultSixEntries();
+        }
+
+        BuffSlots ??= new List<BuffSkillSlot>();
+        string[] defaultBuffKeys = { "F2", "F3", "F4", "F5" };
+        double[] defaultIntervals = { 180.0, 180.0, 300.0, 300.0 };
+        while (BuffSlots.Count < 4)
+        {
+            int idx = BuffSlots.Count;
+            BuffSlots.Add(new BuffSkillSlot
+            {
+                Enabled = idx == 0,
+                KeyName = defaultBuffKeys[idx],
+                IntervalSec = defaultIntervals[idx]
+            });
         }
     }
 

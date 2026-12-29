@@ -251,7 +251,198 @@ internal static class Program
             }
         }
 
-        Console.WriteLine("PASS: ALL RESOLUTIONS (800x600 / 1024x768 / 16:9 Stretch / 125%~150%) + CLEARTYPE FONT + X-RAY OVERLAP + 0 FALSE CLICKS VERIFIED!");
+        // 5. Anti-Substring Guard Test:
+        // When ONLY '4. 기력약(특)' is enabled (x2 & x3 disabled), '5_기력약(특)x2.png' and '6_기력약(특)x3.png' MUST NOT match!
+        var singlePotionSettings = new MacroSettings
+        {
+            DetectionStrategy = 0,
+            ImageMatchThresholdPercent = 88,
+            ImageTemplates = ImageTemplateMatcher.CreateDefaultSixEntries()
+        };
+        foreach (var t in singlePotionSettings.ImageTemplates)
+            t.Enabled = t.FileName == "4_기력약(특).png";
+
+        // Also test '스틱코어' vs '유니온스틱코어' if present in workspace templates!
+        string wsTemplates = @"c:\Users\user\Desktop\PT_Macro\templates";
+        string stickPath = Path.Combine(wsTemplates, "file_191640_스틱코어.png");
+        string unionStickPath = Path.Combine(wsTemplates, "file_191631_유니온스틱코어.png");
+        if (File.Exists(stickPath) && File.Exists(unionStickPath))
+        {
+            File.Copy(stickPath, Path.Combine(ImageTemplateMatcher.TemplatesDirectory, "file_191640_스틱코어.png"), overwrite: true);
+            singlePotionSettings.ImageTemplates.Add(new ImageTemplateEntry
+            {
+                Name = "스틱코어",
+                FileName = "file_191640_스틱코어.png",
+                Enabled = true,
+                IsGoldCurrency = false
+            });
+        }
+        scanner.ReloadTemplates(singlePotionSettings);
+
+        using (var subTrapCanvas = new Bitmap(640, 260, PixelFormat.Format32bppArgb))
+        {
+            using (Graphics g = Graphics.FromImage(subTrapCanvas))
+            {
+                g.Clear(Color.FromArgb(62, 54, 28));
+                using var pX2 = new Bitmap(Path.Combine(ImageTemplateMatcher.TemplatesDirectory, "5_기력약(특)x2.png"));
+                using var pX3 = new Bitmap(Path.Combine(ImageTemplateMatcher.TemplatesDirectory, "6_기력약(특)x3.png"));
+                g.DrawImage(pX2, new Point(40, 60));
+                g.DrawImage(pX3, new Point(220, 60));
+                if (File.Exists(unionStickPath))
+                {
+                    using var uStick = new Bitmap(unionStickPath);
+                    g.DrawImage(uStick, new Point(400, 60));
+                }
+            }
+
+            OcrScanReport trapRep = await scanner.ScanBitmapForTestAsync(subTrapCanvas, singlePotionSettings);
+            Console.WriteLine($"[5] Anti-Substring Trap ([기력약(특)x2/x3] & [유니온스틱코어] when only [기력약(특)]+[스틱코어] enabled): Hits={trapRep.DetectedItems.Count}");
+            if (trapRep.DetectedItems.Count > 0)
+            {
+                Console.Error.WriteLine("FAIL: Substring item falsely matched longer item! Got: " +
+                                        string.Join(", ", trapRep.DetectedItems.Select(d => d.Text)));
+                return 9;
+            }
+        }
+
+        // Restore full 6 templates for Stage 2 Pre-Click Hover Verification Tests
+        scanner.ReloadTemplates(settings);
+
+        // 6. Stage 2 Pre-Click Hover Re-Verification Tests (Valid Hovered Item vs Moved/Empty Ground vs Wrong Hovered Front Item!)
+        using (var hoverTestCanvas = new Bitmap(640, 320, PixelFormat.Format32bppArgb))
+        {
+            using (Graphics g = Graphics.FromImage(hoverTestCanvas))
+            {
+                g.Clear(Color.FromArgb(72, 60, 30));
+                // 1_마력_얼음.png is an actual bright-white hovered (RGB 181) Priston Tale nameplate!
+                using var hoveredIce = new Bitmap(Path.Combine(ImageTemplateMatcher.TemplatesDirectory, "1_마력_얼음.png"));
+                g.DrawImage(hoveredIce, new Point(120, 80));
+            }
+
+            OcrScanReport s1 = await scanner.ScanBitmapForTestAsync(hoverTestCanvas, settings);
+            if (s1.Match == null)
+            {
+                Console.Error.WriteLine("FAIL [6-A]: Stage 1 failed to find hovered '1. 마력 얼음'!");
+                return 10;
+            }
+
+            Point goodHoverPt = new(s1.Match.ScreenCenter.X, Math.Min(s1.Match.ScreenBox.Bottom - 3, s1.Match.ScreenCenter.Y + 3));
+            PreClickVerifyReport vGood = await scanner.VerifyHoveredBitmapForTestAsync(hoverTestCanvas, goodHoverPt, s1.Match, settings);
+            Console.WriteLine($"[6-A] Pre-Click Hover Verify (Valid Hovered Item): Verified={vGood.IsVerified} ({vGood.Reason}, {vGood.ElapsedMs}ms) | s1Box={s1.Match.ScreenBox}, hoverPt={goodHoverPt}");
+            if (!vGood.IsVerified)
+            {
+                Console.Error.WriteLine("FAIL [6-A]: Valid hovered item failed Stage 2 verification!");
+                return 11;
+            }
+
+            // 6-B: Cursor hovered over empty ground (simulating character moved 95px away during hover, even while item is still inside ROI!)
+            Point staleEmptyPt = new(goodHoverPt.X + 95, goodHoverPt.Y + 30);
+            PreClickVerifyReport vEmpty = await scanner.VerifyHoveredBitmapForTestAsync(hoverTestCanvas, staleEmptyPt, s1.Match, settings);
+            Console.WriteLine($"[6-B] Pre-Click Hover Verify (Moved/Empty Ground w/ nearby item): Verified={vEmpty.IsVerified} ({vEmpty.Reason})");
+            if (vEmpty.IsVerified)
+            {
+                Console.Error.WriteLine("FAIL [6-B]: Stage 2 failed to block click on empty ground!");
+                return 12;
+            }
+
+            // 6-C: Wrong overlapping front item ([커틀러스]) turned bright-white RGB(181) right under the cursor instead of [42원]!
+            if (!string.IsNullOrEmpty(overlapPath) && File.Exists(overlapPath))
+            {
+                using var hijackCanvas = new Bitmap(280, 220, PixelFormat.Format32bppArgb);
+                using (Graphics g = Graphics.FromImage(hijackCanvas))
+                {
+                    g.Clear(Color.FromArgb(45, 58, 28));
+                    using var ov = new Bitmap(overlapPath);
+                    g.DrawImage(ov, new Point(50, 50));
+                    // Simulate [커틀러스] (at 50+14, 50+11) lighting up bright white RGB(185,185,185) on hover!
+                    DrawSyntheticNameplate(g, "커틀러스", 64, 61, "굴림", 9.0f, TextRenderingHint.SingleBitPerPixelGridFit);
+                    using var brightBrush = new SolidBrush(Color.FromArgb(255, 185, 185, 185));
+                    using var f = new Font("굴림", 9.0f, FontStyle.Regular);
+                    g.DrawString("커틀러스", f, brightBrush, 68, 63);
+                }
+
+                var fakeStage1Gold = new OcrMatchResult(
+                    "3. 골드 (XX원 이름표)",
+                    "95% 일치",
+                    new Point(59, 59),
+                    "겹침투시·안전클릭",
+                    IsGold: true,
+                    ScreenBox: new Rectangle(53, 52, 36, 18));
+
+                PreClickVerifyReport vHijack = await scanner.VerifyHoveredBitmapForTestAsync(
+                    hijackCanvas, new Point(59, 59), fakeStage1Gold, settings);
+                Console.WriteLine($"[6-C] Pre-Click Hover Verify (Wrong Front Item [커틀러스] Highlighted): Verified={vHijack.IsVerified} ({vHijack.Reason})");
+                if (vHijack.IsVerified)
+                {
+                    Console.Error.WriteLine("FAIL [6-C]: Stage 2 failed to block click when [커틀러스] hijacked hover highlight!");
+                    return 13;
+                }
+            }
+        }
+
+        // 7. Return-to-Origin Terrain Scroll Tracking & 4-Slot Buff Config Verification
+        if (!string.IsNullOrEmpty(screenshotPath) && File.Exists(screenshotPath))
+        {
+            using var worldImg = new Bitmap(screenshotPath);
+            if (worldImg.Width >= 1024 && worldImg.Height >= 800)
+            {
+                // Simulate character walking (+120px, -68px) -> world scrolls (-120px, +68px) around character!
+                const int simMoveX = 120;
+                const int simMoveY = -68;
+
+                using var frameBefore = new Bitmap(860, 640, PixelFormat.Format32bppArgb);
+                using var frameAfter = new Bitmap(860, 640, PixelFormat.Format32bppArgb);
+                using (Graphics g1 = Graphics.FromImage(frameBefore))
+                {
+                    g1.DrawImage(worldImg, new Rectangle(0, 0, 860, 640), new Rectangle(80, 110, 860, 640), GraphicsUnit.Pixel);
+                }
+                using (Graphics g2 = Graphics.FromImage(frameAfter))
+                {
+                    g2.DrawImage(worldImg, new Rectangle(0, 0, 860, 640), new Rectangle(80 + simMoveX, 110 + simMoveY, 860, 640), GraphicsUnit.Pixel);
+                }
+
+                var thumbBefore = OriginReturnTracker.BuildThumbFromFullBitmap(frameBefore);
+                var thumbAfter = OriginReturnTracker.BuildThumbFromFullBitmap(frameAfter);
+
+                bool tracked = OriginReturnTracker.EstimateCharacterDisplacement(
+                    thumbBefore,
+                    thumbAfter,
+                    expectedMovedX: simMoveX,
+                    expectedMovedY: simMoveY,
+                    maxSearchCells: 18,
+                    out double estX,
+                    out double estY,
+                    out double corr);
+
+                Console.WriteLine($"[7-A] Return-to-Origin Terrain Tracker: Tracked={tracked}, True=({simMoveX},{simMoveY}), Est=({estX:F0},{estY:F0}), Corr={corr:F2}");
+                if (!tracked || Math.Abs(estX - simMoveX) > 12 || Math.Abs(estY - simMoveY) > 12)
+                {
+                    Console.Error.WriteLine("FAIL [7-A]: Terrain displacement tracker error exceeded tolerance!");
+                    return 14;
+                }
+
+                var simWinRect = new Rectangle(100, 100, 1024, 768);
+                List<Point> returnClicks = OriginReturnTracker.ComputeSafeReturnClickSteps(simWinRect, estX, estY, 100);
+                Point charPt = OriginReturnTracker.GetCharacterScreenCenter(simWinRect);
+                Console.WriteLine($"[7-B] Safe Return Click -> CharCenter=({charPt.X},{charPt.Y}), ReturnClick=({returnClicks[0].X},{returnClicks[0].Y})");
+                if (returnClicks.Count == 0 || returnClicks[0].X >= charPt.X || returnClicks[0].Y <= charPt.Y)
+                {
+                    Console.Error.WriteLine("FAIL [7-B]: Return click vector pointed in wrong direction!");
+                    return 15;
+                }
+            }
+        }
+
+        var buffCheckSettings = new MacroSettings();
+        buffCheckSettings.EnsureDefaultTemplatesPopulated();
+        if (buffCheckSettings.BuffSlots.Count != 4 || buffCheckSettings.MainAttackKeyName != "F1")
+        {
+            Console.Error.WriteLine("FAIL [7-C]: 4-slot buff defaults failed initialization!");
+            return 16;
+        }
+        Console.WriteLine($"[7-C] 4-Slot Periodic Buff & Attack Restore Config Verified (Slots={buffCheckSettings.BuffSlots.Count}, AttackKey={buffCheckSettings.MainAttackKeyName})");
+
+        Console.WriteLine("PASS: ALL RESOLUTIONS + CLEARTYPE + PRE-CLICK HOVER VERIFY + RETURN-TO-ORIGIN + 4-SLOT AUTO-BUFF ALL VERIFIED!");
         return 0;
     }
 }

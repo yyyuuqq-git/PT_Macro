@@ -1,6 +1,10 @@
-# Build outputs & large binaries (GitHub 100MB limit)
+# Build outputs & binaries (auto-built via GitHub Actions Releases)
+*.exe
 PT_Macro.exe
 publish_tmp/
+publish_out/
+release_pkg/
+*.zip
 src/bin/
 src/obj/
 
