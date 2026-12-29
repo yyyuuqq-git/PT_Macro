@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AssemblyName>PT_Macro</AssemblyName>
+    <PublishSingleFile>true</PublishSingleFile>
+    <SelfContained>true</SelfContained>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>
+    <DebugType>embedded</DebugType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="TesseractOCR" Version="5.5.9" />
+    <EmbeddedResource Include="tessdata\kor.traineddata" LogicalName="kor.traineddata" />
+    <EmbeddedResource Include="default_templates\1_마력_얼음.png" LogicalName="tmpl_1_마력_얼음.png" />
+    <EmbeddedResource Include="default_templates\2_이데타스_조각.png" LogicalName="tmpl_2_이데타스_조각.png" />
+    <EmbeddedResource Include="default_templates\3_골드_원.png" LogicalName="tmpl_3_골드_원.png" />
+    <EmbeddedResource Include="default_templates\4_기력약(특).png" LogicalName="tmpl_4_기력약(특).png" />
+    <EmbeddedResource Include="default_templates\5_기력약(특)x2.png" LogicalName="tmpl_5_기력약(특)x2.png" />
+    <EmbeddedResource Include="default_templates\6_기력약(특)x3.png" LogicalName="tmpl_6_기력약(특)x3.png" />
+  </ItemGroup>
+
+</Project>

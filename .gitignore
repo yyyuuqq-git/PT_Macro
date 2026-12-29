@@ -1,0 +1,12 @@
+# Build outputs & large binaries (GitHub 100MB limit)
+PT_Macro.exe
+publish_tmp/
+src/bin/
+src/obj/
+
+# IDE / OS files
+.vs/
+*.user
+*.suo
+Thumbs.db
+.DS_Store
