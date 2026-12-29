@@ -340,7 +340,7 @@ public sealed class MainForm : Form
         root.Controls.Add(grpRight, 0, 2);
 
         // --- Row 3: Section 3 (Periodic Buff Skill Cast & Main Attack Key Restore) ---
-        var grpBuff = MakeResponsiveGroup("3. 주기적 버프 스킬 사용 후 원래 공격 단축키 복귀 설정 (버프키 → 우클릭 시전 → 공격키 복귀)");
+        var grpBuff = MakeResponsiveGroup("3. 주기적 버프 스킬 사용 후 원래 공격 단축키 복귀 설정 (버프키 → 시전 대기 → 우클릭 → 공격키 복귀)");
         var buffLayout = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
@@ -391,7 +391,7 @@ public sealed class MainForm : Form
 
         buffHeaderFlow.Controls.Add(_chkEnableAutoBuff);
         buffHeaderFlow.Controls.Add(MakeField("원래 공격 단축키:", _cmbMainAttackKey));
-        buffHeaderFlow.Controls.Add(MakeField("시전 모션 대기(초):", _numBuffCastDelaySec));
+        buffHeaderFlow.Controls.Add(MakeField("버프키 후 시전 대기(초):", _numBuffCastDelaySec));
         buffHeaderFlow.Controls.Add(_chkCastBuffsOnStart);
         buffHeaderFlow.Controls.Add(_lblBuffStatus);
         buffLayout.Controls.Add(buffHeaderFlow, 0, 0);
@@ -1876,16 +1876,18 @@ public sealed class MainForm : Form
                         await NativeInput.TapKeyAsync(buffKey, 50, ct);
                         await Task.Delay(55, ct);
                         await NativeInput.TapKeyAsync(buffKey, 45, ct);
-                        await Task.Delay(85, ct);
 
-                        // 2) Right-click on safe playfield center above character to cast the buff
+                        // 2) Wait configured cast delay after switching to buff key before right-clicking
+                        await Task.Delay(castWaitMs, ct);
+
+                        // 3) Right-click on safe playfield center above character to cast the buff
                         await NativeInput.MoveAndRightClickAtAsync(safeCastPt.X, safeCastPt.Y, clickHoldMs, ct);
 
-                        // 3) Schedule next cycle from cast moment and wait for buff cast animation
+                        // 4) Schedule next cycle from cast moment and allow brief settle before next key
                         nextCastUtc[idx] = DateTime.UtcNow.AddSeconds(Math.Max(5.0, slot.IntervalSec));
-                        AppendLog($"✨ [버프{idx + 1} 시전] '{slot.KeyName}' 선택 → 우클릭 버프 발동 (다음 주기: {slot.IntervalSec:F0}초 후)");
+                        AppendLog($"✨ [버프{idx + 1} 시전] '{slot.KeyName}' 선택 → {_settings.BuffCastDelaySec:F1}초 대기 → 우클릭 버프 발동 (다음 주기: {slot.IntervalSec:F0}초 후)");
 
-                        await Task.Delay(castWaitMs, ct);
+                        await Task.Delay(85, ct);
                     }
 
                     // 4) Restore original main attack skill key (double-tap to guarantee recovery after cast motion)
